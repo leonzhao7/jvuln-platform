@@ -54,14 +54,7 @@ const statusClass = (s: string) => ({
   PENDING:   'jv-tag jv-tag-pending',
 }[s] ?? 'jv-tag jv-tag-pending')
 
-const stats = computed(() => ({
-  total:    tasks.value.length,
-  critical: tasks.value.filter(t => (t.cvssScore ?? 0) >= 9).length,
-  running:  tasks.value.filter(t => t.status === 'RUNNING').length,
-  done:     tasks.value.filter(t => t.status === 'COMPLETED').length,
-}))
-
-const SEV = { critical: '#e91e63', high: '#ff9800', medium: '#ffd700', low: '#00d9a3', none: '#5d6678' }
+const SEV ={ critical: '#e91e63', high: '#ff9800', medium: '#ffd700', low: '#00d9a3', none: '#5d6678' }
 
 const cvssColor = (score?: number | null) => {
   if (!score) return SEV.none

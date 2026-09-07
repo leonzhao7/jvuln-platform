@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
 import { api, type LlmConfig, type JavaProfile, type ProxySettings } from '../api'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from '../i18n'
@@ -9,7 +8,6 @@ import {
   CheckCircle2, XCircle, SlidersHorizontal,
 } from 'lucide-vue-next'
 
-const router = useRouter()
 const { t } = useI18n()
 const configs = ref<LlmConfig[]>([])
 const loading = ref(false)

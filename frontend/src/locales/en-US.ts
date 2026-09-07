@@ -28,6 +28,12 @@ const enUS = {
     PENDING: 'Pending',
     SKIPPED: 'Skipped',
   },
+  severity: {
+    critical: 'Critical',
+    high: 'High',
+    medium: 'Medium',
+    low: 'Low',
+  },
   dashboard: {
     title: 'CVE Analysis Tasks',
     summary: '{total} total · {done} completed · {running} running',
@@ -48,6 +54,8 @@ const enUS = {
     deleteFailed: 'Failed to delete task',
     empty: 'No analyses yet.',
     startFirst: 'Start First Analysis',
+    searchPlaceholder: 'Search CVE ID or description...',
+    newAnalysis: 'New Analysis',
   },
   newAnalysis: {
     title: 'New Analysis',
