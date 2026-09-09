@@ -291,18 +291,27 @@ public class ArtifactGenStage implements Stage {
                             response.getFinishReason(), contextBuilder.responsePreview(response), toolUseNames(response.getToolUses()));
                 } catch (Exception e) {
                     // LLM call failed after all retries — save checkpoint and return a failed stage with persisted pause state
-                    String errMsg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-                    log.warn("Agent paused at turn {} due to LLM error: {}", turn + 1, errMsg);
-                    agentCtx.turns = turn + 1;
-                    saveCheckpoint(cvePath, agentCtx, errMsg);
-                    memoryManager.persistAttemptMemory(memoryFile, agentCtx, "paused", errMsg);
-                    Map<String, Object> output = agentCtx.buildOutput();
-                    output.put("status", "paused");
-                    output.put("pauseReason", errMsg);
-                    output.put("pausedAtTurn", turn + 1);
-                    ctx.getWorkspaceManager().writeStageData(ctx.getCveId(), 4, output);
-                    ctx.reportProgress("Agent paused: " + errMsg);
-                    return StageResult.failure(4, name(), "Agent paused: " + errMsg);
+                    boolean cancelled = ctx.isCancelled() || Thread.currentThread().isInterrupted();
+                    boolean interrupted = Thread.currentThread().isInterrupted();
+                    if (interrupted) Thread.interrupted();
+                    String errMsg = cancelled ? "用户中止"
+                            : (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+                    try {
+                        log.warn("Agent paused at turn {} due to LLM error: {}", turn + 1, errMsg);
+                        agentCtx.turns = turn + 1;
+                        saveCheckpoint(cvePath, agentCtx, errMsg);
+                        memoryManager.persistAttemptMemory(memoryFile, agentCtx, "paused", errMsg);
+                        Map<String, Object> output = agentCtx.buildOutput();
+                        output.put("status", "paused");
+                        output.put("pauseReason", errMsg);
+                        output.put("pausedAtTurn", turn + 1);
+                        ctx.getWorkspaceManager().writeStageData(ctx.getCveId(), 4, output);
+                        ctx.reportProgress(cancelled ? "Agent cancelled by user" : "Agent paused: " + errMsg);
+                        return StageResult.failure(4, name(), cancelled
+                                ? "Agent cancelled by user" : "Agent paused: " + errMsg);
+                    } finally {
+                        if (interrupted) Thread.currentThread().interrupt();
+                    }
                 }
 
                 messages.add(LlmRequest.Message.assistantWithBlocks(response.getContentBlocks()));

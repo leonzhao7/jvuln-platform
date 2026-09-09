@@ -28,17 +28,39 @@ class LlmHelper {
     LlmResponse chatWithRetry(PipelineContext ctx, LlmRequest request, int maxAttempts) throws Exception {
         Exception lastException = null;
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            throwIfCancelled(ctx);
             try {
                 return ctx.getLlmClient().chat(request);
             } catch (Exception e) {
+                if (ctx.isCancelled() || Thread.currentThread().isInterrupted()) {
+                    Thread.currentThread().interrupt();
+                    throw new InterruptedException("LLM call cancelled by user");
+                }
                 lastException = e;
                 if (attempt < maxAttempts) {
                     log.warn("LLM call attempt {} failed: {}. Retrying...", attempt, e.getMessage());
-                    Thread.sleep(2000L * attempt);
+                    sleepBeforeRetry(ctx, 2000L * attempt);
                 }
             }
         }
         throw new Exception("LLM call failed after " + maxAttempts + " attempts", lastException);
+    }
+
+    private void sleepBeforeRetry(PipelineContext ctx, long delayMs) throws InterruptedException {
+        long remaining = delayMs;
+        while (remaining > 0) {
+            throwIfCancelled(ctx);
+            long sleepMs = Math.min(remaining, 200L);
+            Thread.sleep(sleepMs);
+            remaining -= sleepMs;
+        }
+    }
+
+    private void throwIfCancelled(PipelineContext ctx) throws InterruptedException {
+        if (ctx.isCancelled() || Thread.currentThread().isInterrupted()) {
+            Thread.currentThread().interrupt();
+            throw new InterruptedException("LLM call cancelled by user");
+        }
     }
 
     String renderJson(Object value) {

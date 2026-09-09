@@ -31,6 +31,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
@@ -50,6 +52,9 @@ public class PipelineEngine {
     private final Map<String, SseEmitter> emitters = new ConcurrentHashMap<>();
     private final Map<String, AtomicBoolean> runningTasks = new ConcurrentHashMap<>();
     private final Map<String, AtomicBoolean> cancellationRequests = new ConcurrentHashMap<>();
+    /** The actual pipeline future, used to interrupt blocking HTTP/tool calls on cancel. */
+    private final Map<String, Future<?>> activeRuns = new ConcurrentHashMap<>();
+    private final Map<String, AtomicBoolean> runStarted = new ConcurrentHashMap<>();
     private final Map<String, List<StageProgress>> progressHistory = new ConcurrentHashMap<>();
     private static final int MAX_PROGRESS_EVENTS = 2000;
 
@@ -120,15 +125,20 @@ public class PipelineEngine {
         progressHistory.put(cveId, new ArrayList<>());
         cancellationRequests.put(cveId, new AtomicBoolean(false));
 
+        AtomicBoolean started = new AtomicBoolean(false);
+        FutureTask<Void> run = new FutureTask<>(() -> {
+            started.set(true);
+            runPipeline(cveId, fromStage, userHint);
+            return null;
+        });
+        runStarted.put(cveId, started);
+        activeRuns.put(cveId, run);
         try {
-            pipelineExecutor.execute(new Runnable() {
-                @Override
-                public void run() {
-                    runPipeline(cveId, fromStage, userHint);
-                }
-            });
+            pipelineExecutor.execute(run);
             return true;
         } catch (RuntimeException e) {
+            activeRuns.remove(cveId, run);
+            runStarted.remove(cveId, started);
             running.set(false);
             runningTasks.remove(cveId, running);
             cancellationRequests.remove(cveId);
@@ -153,19 +163,26 @@ public class PipelineEngine {
         }
 
         progressHistory.put(cveId, new ArrayList<>());
+        cancellationRequests.put(cveId, new AtomicBoolean(false));
 
         final AtomicBoolean lock = running;
+        AtomicBoolean started = new AtomicBoolean(false);
+        FutureTask<Void> run = new FutureTask<>(() -> {
+            started.set(true);
+            runManualUpload(cveId, zipData, lock);
+            return null;
+        });
+        runStarted.put(cveId, started);
+        activeRuns.put(cveId, run);
         try {
-            pipelineExecutor.execute(new Runnable() {
-                @Override
-                public void run() {
-                    runManualUpload(cveId, zipData, lock);
-                }
-            });
+            pipelineExecutor.execute(run);
             return true;
         } catch (RuntimeException e) {
+            activeRuns.remove(cveId, run);
+            runStarted.remove(cveId, started);
             lock.set(false);
             runningTasks.remove(cveId, lock);
+            cancellationRequests.remove(cveId);
             throw e;
         }
     }
@@ -183,6 +200,16 @@ public class PipelineEngine {
         }
         log.info("Cancel requested for {}", cveId);
         cancellation.set(true);
+        Future<?> activeRun = activeRuns.get(cveId);
+        if (activeRun != null) {
+            // Interrupt the pipeline thread so a blocking LLM HTTP call or tool wait
+            // can unwind immediately instead of waiting for its normal timeout/retries.
+            activeRun.cancel(true);
+            AtomicBoolean started = runStarted.get(cveId);
+            if (started != null && !started.get()) {
+                finishQueuedCancellation(cveId, running);
+            }
+        }
         return true;
     }
 
@@ -229,6 +256,10 @@ public class PipelineEngine {
             sendEvent(cveId, new StageProgress("pipeline_done", 0, "All stages completed"));
 
         } catch (Exception e) {
+            if (isCancellationRequested(cveId)) {
+                taskRepo.findByCveId(cveId).ifPresent(t -> handleCancellation(cveId, t));
+                return;
+            }
             log.error("Pipeline failed for {}", cveId, e);
             taskRepo.findByCveId(cveId).ifPresent(t -> {
                 t.setStatus(CveTask.TaskStatus.FAILED);
@@ -249,6 +280,8 @@ public class PipelineEngine {
                 current.set(false);
                 runningTasks.remove(cveId, current);
             }
+            activeRuns.remove(cveId);
+            runStarted.remove(cveId);
             cancellationRequests.remove(cveId);
             SseEmitter emitter = emitters.remove(cveId);
             if (emitter != null) {
@@ -263,6 +296,24 @@ public class PipelineEngine {
         taskRepo.save(task);
         sendEvent(cveId, new StageProgress("pipeline_done", 0, "Cancelled by user"));
         return false;
+    }
+
+    private boolean isCancellationRequested(String cveId) {
+        AtomicBoolean cancellation = cancellationRequests.get(cveId);
+        return cancellation != null && cancellation.get();
+    }
+
+    private void finishQueuedCancellation(String cveId, AtomicBoolean running) {
+        taskRepo.findByCveId(cveId).ifPresent(task -> handleCancellation(cveId, task));
+        running.set(false);
+        runningTasks.remove(cveId, running);
+        cancellationRequests.remove(cveId);
+        activeRuns.remove(cveId);
+        runStarted.remove(cveId);
+        SseEmitter emitter = emitters.remove(cveId);
+        if (emitter != null) {
+            emitter.complete();
+        }
     }
 
     private boolean runStages(String cveId, int fromStage, CveTask task,
@@ -328,6 +379,9 @@ public class PipelineEngine {
                                 : "failed: " + result.getErrorMessage()));
 
                 if (!result.isSuccess()) {
+                    if (ctx.isCancelled()) {
+                        return handleCancellation(cveId, task);
+                    }
                     log.warn("Stage {} failed: {}", stage.number(), result.getErrorMessage());
                     task.setStatus(CveTask.TaskStatus.FAILED);
                     taskRepo.save(task);
@@ -338,6 +392,14 @@ public class PipelineEngine {
                     return handleCancellation(cveId, task);
                 }
             } catch (Exception e) {
+                if (ctx.isCancelled() || Thread.currentThread().isInterrupted()) {
+                    Thread.currentThread().interrupt();
+                    record.setStatus(StageRecord.StageStatus.FAILED);
+                    record.setFinishedAt(LocalDateTime.now());
+                    record.setErrorMsg("用户中止");
+                    stageRepo.save(record);
+                    return handleCancellation(cveId, task);
+                }
                 log.error("Stage {} exception", stage.number(), e);
                 record.setStatus(StageRecord.StageStatus.FAILED);
                 record.setFinishedAt(LocalDateTime.now());
@@ -409,6 +471,7 @@ public class PipelineEngine {
             PipelineContext ctx = new PipelineContext(cveId, workspace, llmClient, workspaceManager);
             ctx.setFromStage(5);
             ctx.setProgressCallback(buildSseCallback(cveId));
+            ctx.setCancellationSignal(cancellationRequests.get(cveId));
 
             sendEvent(cveId, new StageProgress("stage_start", 4, "Manual vuln-demo upload"));
 
@@ -455,6 +518,10 @@ public class PipelineEngine {
             sendEvent(cveId, new StageProgress("pipeline_done", 0, "All stages completed"));
 
         } catch (Exception e) {
+            if (isCancellationRequested(cveId)) {
+                taskRepo.findByCveId(cveId).ifPresent(t -> handleCancellation(cveId, t));
+                return;
+            }
             log.error("Manual upload failed for {}", cveId, e);
             taskRepo.findByCveId(cveId).ifPresent(t -> {
                 t.setStatus(CveTask.TaskStatus.FAILED);
@@ -472,6 +539,9 @@ public class PipelineEngine {
             }
             lock.set(false);
             runningTasks.remove(cveId, lock);
+            activeRuns.remove(cveId);
+            runStarted.remove(cveId);
+            cancellationRequests.remove(cveId);
             SseEmitter emitter = emitters.remove(cveId);
             if (emitter != null) {
                 emitter.complete();
