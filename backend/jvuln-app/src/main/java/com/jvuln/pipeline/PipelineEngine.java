@@ -240,7 +240,8 @@ public class PipelineEngine {
 
             boolean succeeded;
             LlmAuditLogger.setContextDir(workspace);
-            try (RequestLogContext.Scope ignored =
+            try (LlmConversationContext.Scope conversation = LlmConversationContext.bindCve(cveId);
+                 RequestLogContext.Scope ignored =
                          RequestLogContext.bind(ctx::reportProgress)) {
                 succeeded = runStages(cveId, fromStage, task, ctx);
             } finally {
@@ -477,7 +478,8 @@ public class PipelineEngine {
 
             ManualVulnDemoValidator.Result result;
             LlmAuditLogger.setContextDir(workspace);
-            try (RequestLogContext.Scope ignored =
+            try (LlmConversationContext.Scope conversation = LlmConversationContext.bindCve(cveId);
+                 RequestLogContext.Scope ignored =
                          RequestLogContext.bind(ctx::reportProgress)) {
                 Path cvePath = workspaceManager.getCvePath(cveId);
                 result = manualVulnDemoValidator.validateUploadedZip(ctx, cvePath, zipData);

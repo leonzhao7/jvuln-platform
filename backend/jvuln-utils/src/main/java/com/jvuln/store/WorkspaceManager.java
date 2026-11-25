@@ -3,7 +3,11 @@ package com.jvuln.store;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.jvuln.pipeline.model.StageProgress;
 
@@ -21,8 +25,10 @@ import java.util.regex.Pattern;
 @Component
 public class WorkspaceManager {
 
+    private static final Logger log = LoggerFactory.getLogger(WorkspaceManager.class);
     private final Path workspaceRoot;
     private final ObjectMapper objectMapper;
+    private ObjectProvider<WorkspaceLifecycleHook> lifecycleHooks;
 
     // CVE ID 格式校验正则表达式
     private static final Pattern CVE_PATTERN = Pattern.compile("^CVE-\\d{4}-\\d{4,}$");
@@ -31,6 +37,12 @@ public class WorkspaceManager {
                             ObjectMapper objectMapper) {
         this.workspaceRoot = Paths.get(root).toAbsolutePath();
         this.objectMapper = objectMapper.copy().enable(SerializationFeature.INDENT_OUTPUT);
+    }
+
+    @Autowired
+    public void setLifecycleHooks(ObjectProvider<WorkspaceLifecycleHook> lifecycleHooks) {
+        // Resolve only at deletion, so an extension may itself depend on WorkspaceManager.
+        this.lifecycleHooks = lifecycleHooks;
     }
 
     public Path getWorkspaceRoot() {
@@ -73,6 +85,15 @@ public class WorkspaceManager {
 
     public void deleteCveWorkspace(String cveId) throws IOException {
         Path cvePath = getCvePath(cveId);
+        if (lifecycleHooks != null) {
+            lifecycleHooks.orderedStream().forEach(hook -> {
+                try {
+                    hook.beforeDelete(cveId);
+                } catch (RuntimeException error) {
+                    log.warn("Optional workspace cleanup failed: {}", error.getClass().getSimpleName());
+                }
+            });
+        }
         if (!Files.exists(cvePath)) {
             return;
         }

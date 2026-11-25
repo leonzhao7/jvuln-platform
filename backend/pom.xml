@@ -20,6 +20,7 @@
 
     <modules>
         <module>jvuln-utils</module>
+        <module>jvuln-optchat</module>
         <module>jvuln-tracer</module>
         <module>jvuln-stages</module>
         <module>jvuln-app</module>
@@ -42,6 +43,11 @@
             <dependency>
                 <groupId>com.jvuln</groupId>
                 <artifactId>jvuln-stages</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.jvuln</groupId>
+                <artifactId>jvuln-optchat</artifactId>
                 <version>${project.version}</version>
             </dependency>
 

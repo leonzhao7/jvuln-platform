@@ -82,6 +82,7 @@ public class MessagesCaller extends AbstractLlmCaller {
 
         ArrayNode messages = mapper.createArrayNode();
         ArrayNode task = mapper.createArrayNode();
+        addTextBlock(task, call.getContextPrompt());
         addTextBlock(task, request.getTaskPrompt());
         addMessage(messages, "user", task);
         for (LlmRequest.Message message : request.getMessages()) {

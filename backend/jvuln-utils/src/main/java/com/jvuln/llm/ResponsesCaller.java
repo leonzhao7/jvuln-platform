@@ -80,6 +80,7 @@ public class ResponsesCaller extends AbstractLlmCaller {
 
         ArrayNode input = mapper.createArrayNode();
         addMessageItem(input, "developer", "input_text", prompts.getStagePrompt());
+        addMessageItem(input, "user", "input_text", call.getContextPrompt());
         addMessageItem(input, "user", "input_text", request.getTaskPrompt());
         for (LlmRequest.Message message : request.getMessages()) {
             addHistoryItems(input, message);

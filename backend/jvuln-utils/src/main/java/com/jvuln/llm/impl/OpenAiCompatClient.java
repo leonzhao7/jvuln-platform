@@ -3,7 +3,10 @@ package com.jvuln.llm.impl;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jvuln.llm.LlmCall;
 import com.jvuln.llm.LlmCallerFactory;
+import com.jvuln.llm.LlmCallHooks;
 import com.jvuln.llm.LlmClient;
+import com.jvuln.llm.LlmContextHook;
+import com.jvuln.llm.LlmConversationContext;
 import com.jvuln.llm.LlmProtocolCaller;
 import com.jvuln.llm.LlmRequest;
 import com.jvuln.llm.LlmResponse;
@@ -11,8 +14,12 @@ import com.jvuln.llm.PromptManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
+
+import java.util.Collections;
+import java.util.List;
 
 @Component
 public class OpenAiCompatClient implements LlmClient {
@@ -27,6 +34,7 @@ public class OpenAiCompatClient implements LlmClient {
     private final String fallbackApiKey;
     private final String fallbackModel;
     private final String fallbackEndpoint;
+    private LlmCallHooks contextHooks = new LlmCallHooks(Collections.emptyList());
 
     public OpenAiCompatClient(
             LlmConfigProvider configProvider,
@@ -47,6 +55,11 @@ public class OpenAiCompatClient implements LlmClient {
         this.fallbackEndpoint = fallbackEndpoint;
     }
 
+    @Autowired(required = false)
+    public void setContextHooks(List<LlmContextHook> hooks) {
+        this.contextHooks = new LlmCallHooks(hooks);
+    }
+
     @Override
     public LlmResponse chat(LlmRequest request) {
         return chat(activeConfig(), request);
@@ -55,7 +68,15 @@ public class OpenAiCompatClient implements LlmClient {
     public LlmResponse chat(LlmConfigProvider.ActiveConfig config, LlmRequest request) {
         LlmProtocolCaller caller = callerFactory.createCaller(config, mapper);
         log.debug("Calling {} via {}", config.getModel(), config.getEndpoint());
-        return caller.chat(resolveCall(request));
+        LlmCallHooks.Invocation invocation = contextHooks.begin(resolveCall(request), config.getModel());
+        try {
+            LlmResponse response = caller.chat(invocation.getCall());
+            invocation.complete(response);
+            return response;
+        } catch (RuntimeException error) {
+            invocation.failed(error, "");
+            throw error;
+        }
     }
 
     @Override
@@ -63,7 +84,15 @@ public class OpenAiCompatClient implements LlmClient {
         LlmConfigProvider.ActiveConfig config = activeConfig();
         LlmProtocolCaller caller = callerFactory.createCaller(config, mapper);
         log.debug("Streaming {} via {}", config.getModel(), config.getEndpoint());
-        return caller.chatStream(resolveCall(request));
+        LlmCall call = resolveCall(request);
+        if (!contextHooks.hasHooks()) return caller.chatStream(call);
+        LlmConversationContext.Snapshot context = LlmConversationContext.capture();
+        return Flux.defer(() -> {
+            try (LlmConversationContext.Scope ignored = context.bind()) {
+                LlmCallHooks.Invocation invocation = contextHooks.begin(call, config.getModel());
+                return invocation.stream(() -> caller.chatStream(invocation.getCall()), config.getModel());
+            }
+        });
     }
 
     private LlmCall resolveCall(LlmRequest request) {

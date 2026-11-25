@@ -1,6 +1,7 @@
 package com.jvuln.llm.util;
 
 import com.jvuln.llm.LlmResponse;
+import com.jvuln.llm.LlmConversationContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Flux;
@@ -73,7 +74,12 @@ public class LlmUtil {
             Supplier<Flux<String>> requestExecutor,
             String description) {
 
-        return Flux.defer(requestExecutor)
+        LlmConversationContext.Snapshot context = LlmConversationContext.capture();
+        return Flux.defer(() -> {
+                    try (LlmConversationContext.Scope ignored = context.bind()) {
+                        return requestExecutor.get();
+                    }
+                })
                 .retryWhen(Retry.backoff(MAX_RETRIES, INITIAL_BACKOFF)
                         .maxBackoff(MAX_BACKOFF)
                         .doBeforeRetry(signal -> {

@@ -84,6 +84,7 @@ public class ChatCaller extends AbstractLlmCaller {
         addTextMessage(messages, "system", prompts.getGlobalPrompt());
         addTextMessage(messages, "system", LlmConversationContext.getRelevantDiff());
         addTextMessage(messages, "system", prompts.getStagePrompt());
+        addTextMessage(messages, "user", call.getContextPrompt());
         addTextMessage(messages, "user", request.getTaskPrompt());
         for (LlmRequest.Message message : request.getMessages()) {
             addHistoryMessage(messages, message);

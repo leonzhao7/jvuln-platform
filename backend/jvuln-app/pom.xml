@@ -22,6 +22,10 @@
             <artifactId>jvuln-stages</artifactId>
         </dependency>
         <dependency>
+            <groupId>com.jvuln</groupId>
+            <artifactId>jvuln-optchat</artifactId>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
         </dependency>
