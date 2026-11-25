@@ -71,6 +71,14 @@ public class DiffRelevanceFilter {
                                         String cveId,
                                         String cveDescription,
                                         String affectedComponent) {
+        return filter(changes, cveId, cveDescription, affectedComponent, "{}");
+    }
+
+    public List<JavaFileChange> filter(List<JavaFileChange> changes,
+                                        String cveId,
+                                        String cveDescription,
+                                        String affectedComponent,
+                                        String referenceAnalysis) {
         if (changes.size() <= FILE_THRESHOLD) {
             log.debug("DiffFilter: {} files ≤ threshold {}, skipping", changes.size(), FILE_THRESHOLD);
             return changes;
@@ -86,7 +94,8 @@ public class DiffRelevanceFilter {
 
         // Pre-filter still left too many — ask AI
         log.info("DiffFilter: {} files after pre-filter, asking AI", preFiltered.size());
-        List<JavaFileChange> aiFiltered = aiFilter(preFiltered, cveId, cveDescription, affectedComponent);
+        List<JavaFileChange> aiFiltered = aiFilter(preFiltered, cveId, cveDescription,
+                affectedComponent, referenceAnalysis);
 
         if (aiFiltered.isEmpty()) {
             log.warn("DiffFilter: AI returned 0 relevant files — falling back to pre-filter result");
@@ -157,8 +166,10 @@ public class DiffRelevanceFilter {
     private List<JavaFileChange> aiFilter(List<JavaFileChange> candidates,
                                            String cveId,
                                            String cveDescription,
-                                           String affectedComponent) {
-        String prompt = buildAiPrompt(candidates, cveId, cveDescription, affectedComponent);
+                                           String affectedComponent,
+                                           String referenceAnalysis) {
+        String prompt = buildAiPrompt(candidates, cveId, cveDescription, affectedComponent,
+                referenceAnalysis);
         try {
             LlmResponse response = llmClient.chat(LlmRequest.reasoning(LlmPromptStage.PATCH_ANALYSIS,
                     promptRegistry.getPrompt("current/patch-diff-relevance-filter"), prompt));
@@ -172,10 +183,18 @@ public class DiffRelevanceFilter {
 
     private String buildAiPrompt(List<JavaFileChange> candidates,
                                   String cveId, String cveDescription, String affectedComponent) {
+        return buildAiPrompt(candidates, cveId, cveDescription, affectedComponent, "{}");
+    }
+
+    private String buildAiPrompt(List<JavaFileChange> candidates,
+                                  String cveId, String cveDescription, String affectedComponent,
+                                  String referenceAnalysis) {
         StringBuilder sb = new StringBuilder();
         sb.append("CVE: ").append(cveId).append("\n");
         if (cveDescription != null) sb.append("Description: ").append(cveDescription).append("\n");
         if (affectedComponent != null) sb.append("Affected: ").append(affectedComponent).append("\n");
+        sb.append("Stage 1 reference code analysis: ")
+                .append(referenceAnalysis == null ? "{}" : referenceAnalysis).append("\n");
         sb.append("\nClassify each file change:\n\n");
 
         for (int i = 0; i < candidates.size(); i++) {

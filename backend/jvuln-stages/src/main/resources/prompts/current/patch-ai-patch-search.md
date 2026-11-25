@@ -11,6 +11,8 @@ Given CVE details, output ONLY valid JSON matching this schema — no markdown, 
   "reasoning": "one sentence"
 }
 Rules:
+- Stage 1 may include a `referenceAnalysis` object with code-level class/file
+  and exploit clues. Use it as supporting evidence when searching for the fix.
 - sourceRepo must be the canonical source repository URL when inferable.
 - groupId/artifactId should be Maven coordinates when inferable.
 - affectedTo should preserve the comparator, for example '<= 6.0.9' or '< 3.5.3'.

@@ -8,6 +8,7 @@ import com.jvuln.store.model.CveIntelligence;
 import com.jvuln.store.model.DescriptionAdjudication;
 import com.jvuln.store.model.EvidenceResult;
 import com.jvuln.store.model.SourceResult;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -25,21 +26,36 @@ public class IntelligenceStage implements Stage {
     private final SourceCollector sourceCollector;
     private final ArticleClassifier articleClassifier;
     private final EvidenceCollector evidenceCollector;
+    private final LinkContentAnalyzer linkContentAnalyzer;
     private final IntelligenceAssembler assembler;
     private final PatchCommitInferer patchCommitInferer;
 
+    @Autowired
+    public IntelligenceStage(List<IntelSource> sources,
+                             SourceCollector sourceCollector,
+                             ArticleClassifier articleClassifier,
+                             EvidenceCollector evidenceCollector,
+                             IntelligenceAssembler assembler,
+                             PatchCommitInferer patchCommitInferer,
+                             LinkContentAnalyzer linkContentAnalyzer) {
+        this.sources = supportedSources(sources);
+        this.sourceCollector = sourceCollector;
+        this.articleClassifier = articleClassifier;
+        this.evidenceCollector = evidenceCollector;
+        this.linkContentAnalyzer = linkContentAnalyzer;
+        this.assembler = assembler;
+        this.patchCommitInferer = patchCommitInferer;
+    }
+
+    /** Compatibility constructor used by lightweight stage tests and integrations. */
     public IntelligenceStage(List<IntelSource> sources,
                              SourceCollector sourceCollector,
                              ArticleClassifier articleClassifier,
                              EvidenceCollector evidenceCollector,
                              IntelligenceAssembler assembler,
                              PatchCommitInferer patchCommitInferer) {
-        this.sources = supportedSources(sources);
-        this.sourceCollector = sourceCollector;
-        this.articleClassifier = articleClassifier;
-        this.evidenceCollector = evidenceCollector;
-        this.assembler = assembler;
-        this.patchCommitInferer = patchCommitInferer;
+        this(sources, sourceCollector, articleClassifier, evidenceCollector, assembler,
+                patchCommitInferer, null);
     }
 
     @Override
@@ -103,6 +119,20 @@ public class IntelligenceStage implements Stage {
             return persistFailure(context, partial, message);
         }
 
+        CveIntelligence.ReferenceAnalysis referenceAnalysis =
+                CveIntelligence.ReferenceAnalysis.empty();
+        if (linkContentAnalyzer != null) {
+            try {
+                List<EvidenceResult> linkContents = evidenceCollector.collectLinkContent(classified);
+                referenceAnalysis = linkContentAnalyzer.analyze(
+                        cveId, draft.getDescription(), classified, linkContents);
+                context.reportProgress("Analyzed non-advisory reference content for code clues");
+            } catch (Exception e) {
+                context.reportProgress("Reference code analysis unavailable: "
+                        + errorMessage(e, 300));
+            }
+        }
+
         List<EvidenceResult> evidence;
         try {
             evidence = evidenceCollector.collect(sourceResults, classified,
@@ -110,13 +140,13 @@ public class IntelligenceStage implements Stage {
         } catch (Exception e) {
             String message = "Evidence collection failed: " + errorMessage(e, 500);
             CveIntelligence partial = draft.toIntelligence("", classified,
-                    Collections.emptyList(), DescriptionAdjudication.notRun(message));
+                    Collections.emptyList(), DescriptionAdjudication.notRun(message), referenceAnalysis);
             return persistFailure(context, partial, message);
         }
 
         CveIntelligence complete = draft.toIntelligence(
                 draft.getDescription(), classified, evidence,
-                DescriptionAdjudication.notRun(""));
+                DescriptionAdjudication.notRun(""), referenceAnalysis);
         context.getWorkspaceManager().writeStageData(cveId, number(), complete);
         return StageResult.success(number(), name(), complete);
     }

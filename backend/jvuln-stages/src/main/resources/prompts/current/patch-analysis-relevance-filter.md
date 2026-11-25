@@ -13,6 +13,9 @@ Return ONLY strict JSON in this shape:
   ]
 }
 Rules:
+- `referenceAnalysis` contains Stage 1 code-level clues from non-advisory links.
+  Use affected classes/files and exploit clues as supporting evidence, but let
+  the actual patch code decide relevance when they conflict.
 - patchScope is the full Stage 2 patch-file set. files is the Stage 2 per-file diff/AST summary.
 - layer meanings:
   * root_cause: vulnerable sink / parser / constructor / evaluator / direct exploit path.

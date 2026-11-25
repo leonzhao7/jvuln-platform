@@ -3,6 +3,9 @@ Review whether the generated Stage 4 artifacts satisfy the CVE verification plan
 ## CVE Intelligence
 {{intelligence}}
 
+## Stage 1 Reference Code Analysis (supporting evidence)
+{{reference_analysis}}
+
 ## Stage 3 Vulnerability Facts
 {{vulnerability_facts}}
 
@@ -28,4 +31,3 @@ Review whether the generated Stage 4 artifacts satisfy the CVE verification plan
 {{execution_evidence}}
 
 Return only the JSON object.
-

@@ -45,12 +45,21 @@ public class AnalysisRelevanceFilter {
     public FilterResult filterWithDecisions(String cveId, String cveDescription, String affectedComponent,
                                               Object stage2Data, List<CodeAnalysisResult> results,
                                               List<JavaFileChange> fileChanges) {
+        return filterWithDecisions(cveId, cveDescription, affectedComponent, stage2Data, results,
+                fileChanges, "{}");
+    }
+
+    public FilterResult filterWithDecisions(String cveId, String cveDescription, String affectedComponent,
+                                              Object stage2Data, List<CodeAnalysisResult> results,
+                                              List<JavaFileChange> fileChanges,
+                                              String referenceAnalysis) {
         if (results == null || results.size() <= 1) {
             return new FilterResult(results, java.util.Collections.emptyList());
         }
         try {
             String userPrompt = mapper.writerWithDefaultPrettyPrinter().writeValueAsString(
-                    buildPrompt(cveId, cveDescription, affectedComponent, stage2Data, results, fileChanges));
+                    buildPrompt(cveId, cveDescription, affectedComponent, stage2Data, results, fileChanges,
+                            referenceAnalysis));
             LlmResponse response = llmClient.chat(LlmRequest.reasoning(LlmPromptStage.PATCH_ANALYSIS,
                     promptRegistry.getPrompt("current/patch-analysis-relevance-filter"), userPrompt));
             if (response == null || response.getContent() == null || response.getContent().trim().isEmpty()) {
@@ -124,7 +133,7 @@ public class AnalysisRelevanceFilter {
 
     private ObjectNode buildPrompt(String cveId, String cveDescription, String affectedComponent,
                                    Object stage2Data, List<CodeAnalysisResult> results,
-                                   List<JavaFileChange> fileChanges) {
+                                   List<JavaFileChange> fileChanges, String referenceAnalysis) {
         JsonNode stage2 = mapper.valueToTree(stage2Data);
         ObjectNode root = mapper.createObjectNode();
         root.put("cveId", cveId);
@@ -136,6 +145,12 @@ public class AnalysisRelevanceFilter {
         }
         root.put("patchStrategy", stage2.path("strategy").asText(""));
         root.set("patchScope", extractPatchScope(stage2));
+        try {
+            root.set("referenceAnalysis", mapper.readTree(
+                    referenceAnalysis == null ? "{}" : referenceAnalysis));
+        } catch (Exception e) {
+            root.put("referenceAnalysis", referenceAnalysis == null ? "{}" : referenceAnalysis);
+        }
 
         // Build a lookup from fileName -> rawSection for full diff content
         Map<String, String> diffByFile = new LinkedHashMap<>();

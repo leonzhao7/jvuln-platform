@@ -3,6 +3,9 @@ Build CVE-specific verification criteria for Stage 4.
 ## CVE Intelligence
 {{intelligence}}
 
+## Stage 1 Reference Code Analysis (supporting evidence)
+{{reference_analysis}}
+
 ## Stage 3 Vulnerability Facts (authoritative when conflicts exist)
 {{vulnerability_facts}}
 
@@ -19,4 +22,3 @@ Build CVE-specific verification criteria for Stage 4.
 {{artifact}}
 
 Return only the JSON object.
-

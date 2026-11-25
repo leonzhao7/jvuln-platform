@@ -182,6 +182,15 @@ public class IntelligenceAssembler {
                 String description, List<CveIntelligence.Article> classifiedArticles,
                 List<EvidenceResult> evidence,
                 DescriptionAdjudication adjudication) {
+            return toIntelligence(description, classifiedArticles, evidence, adjudication,
+                    CveIntelligence.ReferenceAnalysis.empty());
+        }
+
+        public CveIntelligence toIntelligence(
+                String description, List<CveIntelligence.Article> classifiedArticles,
+                List<EvidenceResult> evidence,
+                DescriptionAdjudication adjudication,
+                CveIntelligence.ReferenceAnalysis referenceAnalysis) {
             return new CveIntelligence(cveId, description,
                     new CveIntelligence.CvssScore(cvssScore, cvssVector, cvssSeverity),
                     cweId, new CveIntelligence.MavenCoordinate(groupId, artifactId),
@@ -189,7 +198,7 @@ public class IntelligenceAssembler {
                     fixedVersion, sourceRepo, new ArrayList<>(fixCommits),
                     new ArrayList<>(fixedVersions),
                     classifiedArticles, Collections.<CveIntelligence.ReferenceFinding>emptyList(),
-                    collectedAt, sourceResults, evidence, adjudication);
+                    collectedAt, sourceResults, evidence, adjudication, referenceAnalysis);
         }
     }
 }

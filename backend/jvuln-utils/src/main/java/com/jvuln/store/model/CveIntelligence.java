@@ -29,6 +29,7 @@ public class CveIntelligence {
     private final List<SourceResult> sourceResults;
     private final List<EvidenceResult> evidenceResults;
     private final DescriptionAdjudication descriptionAdjudication;
+    private final ReferenceAnalysis referenceAnalysis;
 
     public CveIntelligence(String cveId, String description, CvssScore cvss, String cweId,
                            MavenCoordinate artifact, VersionRange affectedVersions,
@@ -39,7 +40,8 @@ public class CveIntelligence {
                 fixedVersion, sourceRepo, fixCommits,
                 Collections.<String>emptyList(), articles, referenceFindings,
                 collectedAt, Collections.<SourceResult>emptyList(),
-                Collections.<EvidenceResult>emptyList(), DescriptionAdjudication.notRun(""));
+                Collections.<EvidenceResult>emptyList(), DescriptionAdjudication.notRun(""),
+                ReferenceAnalysis.empty());
     }
 
     @JsonCreator
@@ -59,7 +61,8 @@ public class CveIntelligence {
             @JsonProperty("collectedAt") Instant collectedAt,
             @JsonProperty("sourceResults") List<SourceResult> sourceResults,
             @JsonProperty("evidenceResults") List<EvidenceResult> evidenceResults,
-            @JsonProperty("descriptionAdjudication") DescriptionAdjudication adjudication) {
+            @JsonProperty("descriptionAdjudication") DescriptionAdjudication adjudication,
+            @JsonProperty("referenceAnalysis") ReferenceAnalysis referenceAnalysis) {
         this.cveId = text(cveId);
         this.description = text(description);
         this.cvss = cvss;
@@ -77,6 +80,22 @@ public class CveIntelligence {
         this.evidenceResults = immutableList(evidenceResults);
         this.descriptionAdjudication = adjudication == null
                 ? DescriptionAdjudication.notRun("") : adjudication;
+        this.referenceAnalysis = referenceAnalysis == null
+                ? ReferenceAnalysis.empty() : referenceAnalysis;
+    }
+
+    /** Compatibility constructor for callers that predate reference analysis. */
+    public CveIntelligence(String cveId, String description, CvssScore cvss, String cweId,
+                           MavenCoordinate artifact, VersionRange affectedVersions,
+                           String fixedVersion, String sourceRepo, List<String> fixCommits,
+                           List<String> fixedVersions, List<Article> articles,
+                           List<ReferenceFinding> referenceFindings, Instant collectedAt,
+                           List<SourceResult> sourceResults, List<EvidenceResult> evidenceResults,
+                           DescriptionAdjudication adjudication) {
+        this(cveId, description, cvss, cweId, artifact, affectedVersions, fixedVersion,
+                sourceRepo, fixCommits, fixedVersions, articles, referenceFindings,
+                collectedAt, sourceResults, evidenceResults, adjudication,
+                ReferenceAnalysis.empty());
     }
 
     public String getCveId() { return cveId; }
@@ -95,6 +114,38 @@ public class CveIntelligence {
     public List<SourceResult> getSourceResults() { return sourceResults; }
     public List<EvidenceResult> getEvidenceResults() { return evidenceResults; }
     public DescriptionAdjudication getDescriptionAdjudication() { return descriptionAdjudication; }
+    public ReferenceAnalysis getReferenceAnalysis() { return referenceAnalysis; }
+
+    /** Code-level clues extracted from non-advisory, non-generic references. */
+    public static class ReferenceAnalysis {
+        private final List<String> affectedClasses;
+        private final List<String> affectedFiles;
+        private final String exploitIdea;
+        private final List<String> exploitSteps;
+
+        @JsonCreator
+        public ReferenceAnalysis(
+                @JsonProperty("affectedClasses") List<String> affectedClasses,
+                @JsonProperty("affectedFiles") List<String> affectedFiles,
+                @JsonProperty("exploitIdea") String exploitIdea,
+                @JsonProperty("exploitSteps") List<String> exploitSteps) {
+            this.affectedClasses = immutableList(affectedClasses);
+            this.affectedFiles = immutableList(affectedFiles);
+            this.exploitIdea = text(exploitIdea);
+            this.exploitSteps = immutableList(exploitSteps);
+        }
+
+        public static ReferenceAnalysis empty() {
+            return new ReferenceAnalysis(Collections.<String>emptyList(),
+                    Collections.<String>emptyList(), "",
+                    Collections.<String>emptyList());
+        }
+
+        public List<String> getAffectedClasses() { return affectedClasses; }
+        public List<String> getAffectedFiles() { return affectedFiles; }
+        public String getExploitIdea() { return exploitIdea; }
+        public List<String> getExploitSteps() { return exploitSteps; }
+    }
 
     public static class CvssScore {
         private final BigDecimal score;

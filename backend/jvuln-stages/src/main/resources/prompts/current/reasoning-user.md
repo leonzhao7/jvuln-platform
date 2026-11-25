@@ -1,6 +1,9 @@
 ## CVE 原始声明（可能不准确）
 {{intelligence}}
 
+## Stage 1 外部链接代码线索（辅助证据）
+{{reference_analysis}}
+
 ## Stage 3 漏洞事实校验（优先采用）
 {{vulnerability_facts}}
 
@@ -94,4 +97,3 @@ detection_points 说明：
 - 为反序列化 CVE 生成检测用户代码中 ObjectInputStream.readObject() 调用的 api_usage → 正确，用户可能在自己的代码中调用
 
 请根据实际漏洞特征生成 2-6 个检测要点，覆盖依赖、代码、配置和 API 各维度（不必每种类型都有，根据漏洞特性选择最相关的），宁可少而准，不要多而泛。
-

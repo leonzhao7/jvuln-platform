@@ -52,6 +52,7 @@ public class ReasoningStage implements Stage {
 
         Object stage1Data = ctx.getCompletedStages().get(1).getData();
         String intelligence = trimIntelligence(stage1Data);
+        String referenceAnalysis = extractReferenceAnalysis(stage1Data);
         StageResult stage2  = ctx.getCompletedStages().get(2);
         String codeAnalysis = trimCodeAnalysis(stage2 != null ? stage2.getData() : null);
         String vulnerabilityFacts = extractVulnerabilityFacts(stage2 != null ? stage2.getData() : null);
@@ -71,6 +72,7 @@ public class ReasoningStage implements Stage {
 
             Map<String, String> vars = new HashMap<>();
             vars.put("intelligence", intelligence);
+            vars.put("reference_analysis", referenceAnalysis);
             vars.put("vulnerability_facts", vulnerabilityFacts);
             vars.put("code_analysis", codeAnalysis);
             String userPrompt = promptRegistry.render(userTemplate, vars);
@@ -116,6 +118,7 @@ public class ReasoningStage implements Stage {
         copyField(root, out, "artifact");
         copyField(root, out, "fixCommits");
         copyField(root, out, "affectedVersions");
+        copyField(root, out, "referenceAnalysis");
         appendEvidenceText(root, out);
         return mapper.writeValueAsString(out);
     }
@@ -201,6 +204,12 @@ public class ReasoningStage implements Stage {
         JsonNode root = mapper.valueToTree(data);
         JsonNode facts = root.path("vulnerabilityFacts");
         return facts.isMissingNode() ? "{}" : mapper.writeValueAsString(facts);
+    }
+
+    private String extractReferenceAnalysis(Object data) throws Exception {
+        JsonNode root = mapper.valueToTree(data);
+        JsonNode analysis = root.path("referenceAnalysis");
+        return analysis.isMissingNode() ? "{}" : mapper.writeValueAsString(analysis);
     }
 
     /** Keep reconciled facts + method analysis + CWE matches, drop verbose call-chain details. */

@@ -128,6 +128,7 @@ public class DataExtractor {
         copyField(root, out, "fixedVersions");
         copyField(root, out, "artifact");
         copyField(root, out, "affectedVersions");
+        copyField(root, out, "referenceAnalysis");
         return mapper.writeValueAsString(out);
     }
 

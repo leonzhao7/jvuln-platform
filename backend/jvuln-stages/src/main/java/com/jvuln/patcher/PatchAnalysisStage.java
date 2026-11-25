@@ -107,6 +107,7 @@ public class PatchAnalysisStage implements Stage {
         String description = extractString(stage1Data, "description");
         List<String> knownCommits = extractCommits(stage1Data);
         List<String> articleUrls = extractArticleUrls(stage1Data);
+        String referenceAnalysis = extractReferenceAnalysis(stage1Data);
 
         String effectiveSourceRepo = sourceRepo;
         String effectiveGroupId = groupId;
@@ -120,7 +121,7 @@ public class PatchAnalysisStage implements Stage {
         // Try to locate patch
         LocateStrategy.PatchResult patchResult = locatePatch(ctx, cveId, effectiveSourceRepo,
                 effectiveGroupId, effectiveArtifactId, effectiveAffectedTo, effectiveFixed,
-                description, knownCommits, articleUrls);
+                description, knownCommits, articleUrls, referenceAnalysis);
 
         if (patchResult == null) {
             return StageResult.failure(2, name(),
@@ -137,7 +138,7 @@ public class PatchAnalysisStage implements Stage {
 
         // ========== BUILD COMBINED RESULT ==========
         Map<String, Object> combinedResult = buildCombinedResult(
-                patchResult, analysisOutput, strategyName);
+                cveId, stage1Data, referenceAnalysis, patchResult, analysisOutput, strategyName);
 
         // Save results
         ctx.getWorkspaceManager().writeStageData(cveId, 2, combinedResult);
@@ -161,7 +162,8 @@ public class PatchAnalysisStage implements Stage {
                                                     String sourceRepo, String groupId, String artifactId,
                                                     String affectedTo, String fixedVersion,
                                                     String description, List<String> knownCommits,
-                                                    List<String> articleUrls) throws Exception {
+                                                    List<String> articleUrls,
+                                                    String referenceAnalysis) throws Exception {
         // Phase 1: try commit-based strategies
         for (LocateStrategy strategy : strategies) {
             if (strategy instanceof MavenSourceDiffStrategy) continue;
@@ -209,7 +211,7 @@ public class PatchAnalysisStage implements Stage {
         try {
             Optional<AiPatchOutcome> result = aiStrategy.locateWithAiHints(
                     cveId, sourceRepo, groupId, artifactId,
-                    description, affectedTo, effectiveFixed, articleUrls);
+                    description, affectedTo, effectiveFixed, articleUrls, referenceAnalysis);
             if (result.isPresent()) {
                 AiPatchOutcome outcome = result.get();
                 if (outcome.getPatchResult() != null) {
@@ -259,8 +261,10 @@ public class PatchAnalysisStage implements Stage {
         }
 
         // AI filtering and classification
+        String referenceAnalysis = extractReferenceAnalysis(stage1Data);
         AnalysisRelevanceFilter.FilterResult filterResult = analysisRelevanceFilter.filterWithDecisions(
-                cveId, cveDescription, affectedComponent, patchResult, traditionalResults, candidates);
+                cveId, cveDescription, affectedComponent, patchResult, traditionalResults, candidates,
+                referenceAnalysis);
         List<CodeAnalysisResult> results = analysisLayerClassifier.classify(filterResult.filtered);
 
         String relevantDiff = buildRelevantDiff(filterResult.filtered, candidates);
@@ -308,6 +312,15 @@ public class PatchAnalysisStage implements Stage {
         return idx >= 0 ? fileName.substring(idx + 1) : fileName;
     }
 
+    private String extractReferenceAnalysis(Object data) {
+        try {
+            JsonNode node = mapper.valueToTree(data).path("referenceAnalysis");
+            return node.isMissingNode() ? "{}" : mapper.writeValueAsString(node);
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
     private static class CodeAnalysisOutput {
         final List<CodeAnalysisResult> results;
         final int traditionalFileCount;
@@ -326,7 +339,9 @@ public class PatchAnalysisStage implements Stage {
         }
     }
 
-    private Map<String, Object> buildCombinedResult(LocateStrategy.PatchResult patchResult,
+    private Map<String, Object> buildCombinedResult(String cveId, Object stage1Data,
+                                                     String referenceAnalysis,
+                                                     LocateStrategy.PatchResult patchResult,
                                                      CodeAnalysisOutput analysisOutput,
                                                      String strategyName) throws Exception {
         // Build patch info
@@ -370,6 +385,10 @@ public class PatchAnalysisStage implements Stage {
         result.put("filteredAnalyzedFileCount", analysisOutput.filteredFileCount);
         result.put("totalCweMatches", totalCwe);
         result.put("fileDecisions", analysisOutput.fileDecisions);
+        Map<String, Object> patchScopeData = new LinkedHashMap<>();
+        patchScopeData.put("files", patchScope);
+        result.put("vulnerabilityFacts", factResolver.resolve(cveId, stage1Data,
+                patchScopeData, analysisOutput.results, referenceAnalysis));
 
         return result;
     }

@@ -43,7 +43,14 @@ class StageDataExtractor {
         copyField(root, out, "fixedVersion");
         copyField(root, out, "artifact");
         copyField(root, out, "affectedVersions");
+        copyField(root, out, "referenceAnalysis");
         return mapper.writeValueAsString(out);
+    }
+
+    String extractReferenceAnalysis(Object data) throws Exception {
+        if (data == null) return "{}";
+        JsonNode analysis = mapper.valueToTree(data).path("referenceAnalysis");
+        return analysis.isMissingNode() ? "{}" : mapper.writeValueAsString(analysis);
     }
 
     String extractDiff(PipelineContext ctx, Object data, int cap) throws Exception {

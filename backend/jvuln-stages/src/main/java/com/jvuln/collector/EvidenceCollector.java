@@ -85,6 +85,36 @@ public class EvidenceCollector {
         return Collections.unmodifiableList(evidence);
     }
 
+    /** Fetch every classified link except advisories and generic references for Stage 1 analysis. */
+    public List<EvidenceResult> collectLinkContent(List<CveIntelligence.Article> articles) {
+        List<EvidenceResult> evidence = new ArrayList<>();
+        Budget budget = new Budget(totalBudget);
+        if (articles == null) return evidence;
+        for (CveIntelligence.Article article : articles) {
+            if (article == null || isExcludedFromLinkAnalysis(article.getCategory())) continue;
+            EvidencePageFetcher.FetchOutcome outcome = fetcher.fetch(article.getUrl());
+            String excerpt = outcome.getStatus() == EvidenceResult.FetchStatus.SUCCESS
+                    ? budget.take(outcome.getExcerpt()) : "";
+            EvidenceResult.FetchStatus status = outcome.getStatus();
+            String error = outcome.getErrorMessage();
+            if (status == EvidenceResult.FetchStatus.SUCCESS && excerpt.isEmpty()
+                    && !outcome.getExcerpt().isEmpty()) {
+                status = EvidenceResult.FetchStatus.REJECTED;
+                error = "Aggregate evidence context budget exhausted";
+            }
+            EvidenceResult.Kind kind = "patch".equals(article.getCategory())
+                    ? EvidenceResult.Kind.PATCH : EvidenceResult.Kind.ANALYSIS;
+            evidence.add(new EvidenceResult(stableId(kind, article.getUrl()), kind,
+                    String.join(",", article.getDiscoveredFrom()), article.getTitle(),
+                    article.getUrl(), status, excerpt, error));
+        }
+        return Collections.unmodifiableList(evidence);
+    }
+
+    private boolean isExcludedFromLinkAnalysis(String category) {
+        return "advisory".equals(category) || "other".equals(category);
+    }
+
     private void addInlineSources(List<EvidenceResult> evidence, Budget budget,
                                   List<SourceResult> sources) {
         if (sources == null) {

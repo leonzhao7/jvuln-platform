@@ -44,6 +44,11 @@ class JavaProfileResolver {
      * @return 选定的 Java Profile（包含可能的 Spring Boot 版本覆盖）
      */
     JavaProfile resolveJavaProfile(PipelineContext ctx, Object rawIntelligence) {
+        return resolveJavaProfile(ctx, rawIntelligence, "{}");
+    }
+
+    JavaProfile resolveJavaProfile(PipelineContext ctx, Object rawIntelligence,
+                                   String referenceAnalysis) {
         List<JavaProfile> profiles = javaProfileRepo.findAll();
         if (profiles.isEmpty()) {
             return createHardcodedFallback();
@@ -59,7 +64,8 @@ class JavaProfileResolver {
 
             String profileListText = buildProfileList(profiles);
             String taskPrompt = promptRegistry.getPrompt("current/artifact-java-profile-resolver");
-            String userPrompt = buildUserPrompt(groupId, artifactId, affectedTo, fixedVersion, profileListText);
+            String userPrompt = buildUserPrompt(groupId, artifactId, affectedTo, fixedVersion,
+                    profileListText, referenceAnalysis);
 
             LlmRequest req = LlmRequest.reasoning(
                     LlmPromptStage.ARTIFACT_GENERATION, taskPrompt, userPrompt);
@@ -95,13 +101,16 @@ class JavaProfileResolver {
 
 
     private String buildUserPrompt(String groupId, String artifactId, String affectedTo,
-                                   String fixedVersion, String profileList) {
+                                   String fixedVersion, String profileList,
+                                   String referenceAnalysis) {
         return String.format(
                 "CVE artifact: %s:%s\n" +
                         "Affected versions: %s\n" +
                         "Fixed version: %s\n\n" +
+                        "Stage 1 reference code analysis (supporting evidence): %s\n\n" +
                         "Available profiles:\n%s",
-                groupId, artifactId, affectedTo, fixedVersion, profileList
+                groupId, artifactId, affectedTo, fixedVersion,
+                referenceAnalysis == null ? "{}" : referenceAnalysis, profileList
         );
     }
 

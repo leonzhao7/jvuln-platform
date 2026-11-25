@@ -74,10 +74,20 @@ public class AiPatchSearchStrategy {
                                                       String description, String affectedTo,
                                                       String fixedVersion,
                                                       List<String> articleUrls) {
+        return locateWithAiHints(cveId, sourceRepo, groupId, artifactId, description, affectedTo,
+                fixedVersion, articleUrls, "{}");
+    }
+
+    public Optional<AiPatchOutcome> locateWithAiHints(String cveId, String sourceRepo,
+                                                      String groupId, String artifactId,
+                                                      String description, String affectedTo,
+                                                      String fixedVersion,
+                                                      List<String> articleUrls,
+                                                      String referenceAnalysis) {
         log.info("AiPatchSearch: asking LLM for hints on {}", cveId);
 
         AiHints hints = queryAiForHints(cveId, description, sourceRepo,
-                groupId, artifactId, affectedTo, fixedVersion, articleUrls);
+                groupId, artifactId, affectedTo, fixedVersion, articleUrls, referenceAnalysis);
         if (hints == null) {
             log.warn("AiPatchSearch: no hints returned by LLM");
             return Optional.empty();
@@ -148,7 +158,7 @@ public class AiPatchSearchStrategy {
     private AiHints queryAiForHints(String cveId, String description, String sourceRepo,
                                      String groupId, String artifactId,
                                      String affectedTo, String fixedVersion,
-                                     List<String> articleUrls) {
+                                     List<String> articleUrls, String referenceAnalysis) {
         StringBuilder user = new StringBuilder();
         user.append("CVE ID: ").append(cveId).append("\n");
         if (description != null) user.append("Description: ").append(description).append("\n");
@@ -161,6 +171,8 @@ public class AiPatchSearchStrategy {
             user.append("Reference URLs:\n");
             articleUrls.stream().limit(5).forEach(u -> user.append("  ").append(u).append("\n"));
         }
+        user.append("\nStage 1 reference code analysis:\n")
+                .append(referenceAnalysis == null ? "{}" : referenceAnalysis).append("\n");
 
         try {
             LlmResponse response = llmClient.chat(LlmRequest.reasoning(LlmPromptStage.PATCH_ANALYSIS,

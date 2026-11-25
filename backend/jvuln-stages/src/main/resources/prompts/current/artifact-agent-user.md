@@ -3,6 +3,9 @@ Build a vulnerability reproduction environment for the following CVE.
 ## CVE Intelligence
 {{intelligence}}
 
+## Stage 1 Reference Code Analysis (supporting evidence)
+{{reference_analysis}}
+
 ## Stage 3 Vulnerability Facts (authoritative when conflicts exist)
 {{vulnerability_facts}}
 
@@ -34,4 +37,3 @@ Build a vulnerability reproduction environment for the following CVE.
 ## Instructions
 First call `submit_plan` with a concise execution plan. Then generate the smallest runnable candidate that can prove the vulnerable path. Batch related edits with `write_files`. Focus on getting `vuln-demo` + `poc` to actually run and verify. After each broad file batch, expect backend auto-validation and respond with the smallest repair that closes the reported gap. Use `validate_artifacts` for targeted rechecks when needed. Only call `finish` when you have either satisfied the plan or can clearly explain the remaining gap with concrete evidence.
 When inspecting existing source or config files, use `read_file`. When inspecting logs, build output, or runtime traces, use `read_log`.
-

@@ -116,6 +116,7 @@ public class ArtifactGenStage implements Stage {
 
         Object rawIntelligence = ctx.getCompletedStages().get(1).getData();
         String intelligence = dataExtractor.trimIntelligence(rawIntelligence);
+        String referenceAnalysis = dataExtractor.extractReferenceAnalysis(rawIntelligence);
         log.info("Stage 4 intelligence (first 500 chars): {}", intelligence.substring(0, Math.min(500, intelligence.length())));
         String patchDiff = dataExtractor.extractDiff(ctx, ctx.getCompletedStages().get(2).getData(), 4000);
         StageResult stage2 = ctx.getCompletedStages().get(2);
@@ -123,11 +124,13 @@ public class ArtifactGenStage implements Stage {
         String triggerChain = dataExtractor.extractTriggerChain(ctx.getCompletedStages().get(3).getData());
         String rootCause = dataExtractor.extractRootCause(ctx.getCompletedStages().get(3).getData());
         String artifact = dataExtractor.extractArtifact(rawIntelligence);
-        JavaProfile javaProfile = javaProfileResolver.resolveJavaProfile(ctx, rawIntelligence);
+        JavaProfile javaProfile = javaProfileResolver.resolveJavaProfile(ctx, rawIntelligence,
+                referenceAnalysis);
         log.info("Selected Java profile: {} (Java {} / Spring Boot {})",
                 javaProfile.getName(), javaProfile.getJavaVersion(), javaProfile.getSpringBootVersion());
         ctx.reportProgress("Using Java profile: " + javaProfile.getName());
-        VerificationPlan verificationPlan = buildVerificationPlan(ctx, intelligence, vulnerabilityFacts,
+        VerificationPlan verificationPlan = buildVerificationPlan(ctx, intelligence, referenceAnalysis,
+                vulnerabilityFacts,
                 triggerChain, rootCause, patchDiff, artifact);
 
         Object analysisData = ctx.getCompletedStages().get(3).getData();
@@ -158,6 +161,7 @@ public class ArtifactGenStage implements Stage {
             Map<String, String> vars = new HashMap<>();
             vars.put("cve_id", ctx.getCveId());
             vars.put("intelligence", intelligence);
+            vars.put("reference_analysis", referenceAnalysis);
             vars.put("vulnerability_facts", vulnerabilityFacts);
             vars.put("trigger_chain", triggerChain);
             vars.put("root_cause", rootCause);
@@ -372,7 +376,8 @@ public class ArtifactGenStage implements Stage {
 
                     if ("finish".equals(block.getToolName())) {
                         VerificationReview review = reviewEngine.reviewGeneratedArtifacts(ctx, agentCtx, block.getToolInput(),
-                                intelligence, vulnerabilityFacts, triggerChain, rootCause, patchDiff, artifact);
+                                intelligence, referenceAnalysis, vulnerabilityFacts, triggerChain, rootCause,
+                                patchDiff, artifact);
                         agentCtx.verificationReview = review;
 
                         boolean canRetry = review.requiresRevision()
@@ -452,7 +457,8 @@ public class ArtifactGenStage implements Stage {
             if (agentCtx.summary == null) {
                 agentCtx.lastValidation = validationEngine.validateArtifacts(agentCtx, "full");
                 agentCtx.verificationReview = reviewEngine.reviewGeneratedArtifacts(ctx, agentCtx, null,
-                        intelligence, vulnerabilityFacts, triggerChain, rootCause, patchDiff, artifact);
+                        intelligence, referenceAnalysis, vulnerabilityFacts, triggerChain, rootCause,
+                        patchDiff, artifact);
                 ObjectNode forcedSummary = mapper.createObjectNode();
                 forcedSummary.put("vuln_demo_status",
                         agentCtx.lastValidation != null && agentCtx.lastValidation.startupOk ? "startup_ok"
@@ -584,13 +590,15 @@ public class ArtifactGenStage implements Stage {
 
 
     private VerificationPlan buildVerificationPlan(PipelineContext ctx, String intelligence,
-                                                   String vulnerabilityFacts, String triggerChain,
+                                                   String referenceAnalysis, String vulnerabilityFacts,
+                                                   String triggerChain,
                                                    String rootCause, String patchDiff, String artifact) {
         try {
             String taskPrompt = promptRegistry.getPrompt("current/artifact-verification-plan-system");
             String userTemplate = promptRegistry.getPrompt("current/artifact-verification-plan-user");
             Map<String, String> vars = new HashMap<>();
             vars.put("intelligence", intelligence);
+            vars.put("reference_analysis", referenceAnalysis);
             vars.put("vulnerability_facts", vulnerabilityFacts);
             vars.put("trigger_chain", triggerChain);
             vars.put("root_cause", rootCause);

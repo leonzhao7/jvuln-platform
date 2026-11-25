@@ -39,7 +39,8 @@ class ReviewEngine {
     }
 
     VerificationReview reviewGeneratedArtifacts(PipelineContext ctx, AgentContext agentCtx, JsonNode finishSummary,
-                                                String intelligence, String vulnerabilityFacts,
+                                                String intelligence, String referenceAnalysis,
+                                                String vulnerabilityFacts,
                                                 String triggerChain, String rootCause, String patchDiff,
                                                 String artifact) {
         try {
@@ -47,6 +48,7 @@ class ReviewEngine {
             String userTemplate = promptRegistry.getPrompt("current/artifact-verifier-user");
             Map<String, String> vars = new HashMap<>();
             vars.put("intelligence", intelligence);
+            vars.put("reference_analysis", referenceAnalysis);
             vars.put("vulnerability_facts", vulnerabilityFacts);
             vars.put("trigger_chain", triggerChain);
             vars.put("root_cause", rootCause);
