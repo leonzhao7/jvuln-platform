@@ -56,6 +56,12 @@ const zhCN = {
     startFirst: '开始第一次分析',
     searchPlaceholder: '搜索 CVE 编号或描述...',
     newAnalysis: '新建分析',
+    pagination: '分析任务分页',
+    pageSummary: '显示第 {start}-{end} 条，共 {total} 条',
+    previousPage: '上一页',
+    nextPage: '下一页',
+    pageNumber: '第 {page} 页',
+    goToPage: '跳转至',
   },
   newAnalysis: {
     title: '新建分析',

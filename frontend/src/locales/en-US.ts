@@ -56,6 +56,12 @@ const enUS = {
     startFirst: 'Start First Analysis',
     searchPlaceholder: 'Search CVE ID or description...',
     newAnalysis: 'New Analysis',
+    pagination: 'Analysis task pagination',
+    pageSummary: 'Showing {start}-{end} of {total}',
+    previousPage: 'Previous page',
+    nextPage: 'Next page',
+    pageNumber: 'Page {page}',
+    goToPage: 'Go to',
   },
   newAnalysis: {
     title: 'New Analysis',

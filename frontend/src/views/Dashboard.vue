@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, type CveTask } from '../api'
 import { useI18n } from '../i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Trash2, ArrowUpRight, Hexagon, Search, Plus } from 'lucide-vue-next'
+import { Trash2, ArrowUpRight, Hexagon, Search, Plus, ChevronLeft, ChevronRight } from 'lucide-vue-next'
 
 const router = useRouter()
 const { t } = useI18n()
@@ -12,6 +12,9 @@ const tasks = ref<CveTask[]>([])
 const loading = ref(false)
 const searchQuery = ref('')
 const selectedSeverity = ref<string | null>(null)
+const pageSize = 10
+const currentPage = ref(1)
+const pageInput = ref('1')
 
 const load = async () => {
   loading.value = true
@@ -116,6 +119,75 @@ const filteredTasks = computed(() => {
 
   return result
 })
+
+const highlightParts = (text: string): Array<{ text: string; highlighted: boolean }> => {
+  const query = searchQuery.value.trim()
+  if (!query) return [{ text, highlighted: false }]
+
+  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const matcher = new RegExp(escaped, 'gi')
+  const parts: Array<{ text: string; highlighted: boolean }> = []
+  let cursor = 0
+  for (const match of text.matchAll(matcher)) {
+    const start = match.index ?? cursor
+    if (start > cursor) parts.push({ text: text.slice(cursor, start), highlighted: false })
+    parts.push({ text: match[0], highlighted: true })
+    cursor = start + match[0].length
+  }
+  if (cursor < text.length) parts.push({ text: text.slice(cursor), highlighted: false })
+  return parts
+}
+
+const pageCount = computed(() => Math.max(1, Math.ceil(filteredTasks.value.length / pageSize)))
+const pageTasks = computed(() => {
+  const start = (currentPage.value - 1) * pageSize
+  return filteredTasks.value.slice(start, start + pageSize)
+})
+const pageItems = computed<Array<number | 'ellipsis-start' | 'ellipsis-end'>>(() => {
+  const total = pageCount.value
+  if (total <= 7) return Array.from({ length: total }, (_, index) => index + 1)
+
+  const items: Array<number | 'ellipsis-start' | 'ellipsis-end'> = [1]
+  const start = Math.max(2, currentPage.value - 1)
+  const end = Math.min(total - 1, currentPage.value + 1)
+  if (start > 2) items.push('ellipsis-start')
+  for (let page = start; page <= end; page++) items.push(page)
+  if (end < total - 1) items.push('ellipsis-end')
+  items.push(total)
+  return items
+})
+
+watch([searchQuery, selectedSeverity], () => {
+  currentPage.value = 1
+})
+watch(pageCount, (total) => {
+  if (currentPage.value > total) currentPage.value = total
+})
+watch(currentPage, (page) => {
+  pageInput.value = String(page)
+})
+
+const goToPage = (page: number) => {
+  currentPage.value = Math.min(Math.max(Math.trunc(page), 1), pageCount.value)
+}
+
+const jumpToPage = () => {
+  const requestedPage = Number(pageInput.value)
+  if (!Number.isFinite(requestedPage)) {
+    pageInput.value = String(currentPage.value)
+    return
+  }
+  goToPage(requestedPage)
+}
+
+const pageRange = computed(() => {
+  const total = filteredTasks.value.length
+  if (total === 0) return { start: 0, end: 0 }
+  return {
+    start: (currentPage.value - 1) * pageSize + 1,
+    end: Math.min(currentPage.value * pageSize, total),
+  }
+})
 </script>
 
 <template>
@@ -180,13 +252,16 @@ const filteredTasks = computed(() => {
       </div>
 
       <div
-        v-for="(row, i) in filteredTasks" :key="row.cveId"
+        v-for="(row, i) in pageTasks" :key="row.cveId"
         class="jv-ledger-row"
         :style="{ animationDelay: Math.min(i, 12) * 28 + 'ms' }"
         @click="router.push(`/analysis/${row.cveId}`)"
       >
         <span class="jv-ledger-cve">
-          {{ row.cveId }}
+          <template v-for="(part, partIndex) in highlightParts(row.cveId)" :key="partIndex">
+            <mark v-if="part.highlighted" class="jv-search-highlight">{{ part.text }}</mark>
+            <span v-else>{{ part.text }}</span>
+          </template>
           <ArrowUpRight :size="13" :stroke-width="2.2" />
         </span>
         <span><span :class="statusClass(row.status)">{{ t(`status.${row.status}`) }}</span></span>
@@ -200,7 +275,13 @@ const filteredTasks = computed(() => {
           <span v-else class="jv-ledger-mono">—</span>
         </span>
         <span class="jv-ledger-text jv-ledger-hide" :title="row.description ?? ''">
-          {{ row.description ?? '—' }}
+          <template v-if="row.description">
+            <template v-for="(part, partIndex) in highlightParts(row.description)" :key="partIndex">
+              <mark v-if="part.highlighted" class="jv-search-highlight">{{ part.text }}</mark>
+              <span v-else>{{ part.text }}</span>
+            </template>
+          </template>
+          <template v-else>—</template>
         </span>
         <span class="jv-ledger-mono jv-ledger-hide">
           {{ row.createdAt?.replace('T', ' ').slice(0, 19) ?? '—' }}
@@ -227,6 +308,61 @@ const filteredTasks = computed(() => {
           {{ t('dashboard.startFirst') }}
         </el-button>
       </div>
+
+      <nav v-if="filteredTasks.length > 0" class="jv-pagination" :aria-label="t('dashboard.pagination')">
+        <span class="jv-pagination-summary">
+          {{ t('dashboard.pageSummary', { start: pageRange.start, end: pageRange.end, total: filteredTasks.length }) }}
+        </span>
+        <div class="jv-pagination-controls">
+          <button
+            class="jv-page-arrow"
+            type="button"
+            :aria-label="t('dashboard.previousPage')"
+            :title="t('dashboard.previousPage')"
+            :disabled="currentPage <= 1"
+            @click="goToPage(currentPage - 1)"
+          >
+            <ChevronLeft :size="16" :stroke-width="2" />
+          </button>
+          <template v-for="item in pageItems" :key="item">
+            <span v-if="typeof item === 'string'" class="jv-page-ellipsis" aria-hidden="true">...</span>
+            <button
+              v-else
+              class="jv-page-number"
+              :class="{ active: item === currentPage }"
+              type="button"
+              :aria-label="t('dashboard.pageNumber', { page: item })"
+              :aria-current="item === currentPage ? 'page' : undefined"
+              @click="goToPage(item)"
+            >
+              {{ item }}
+            </button>
+          </template>
+          <button
+            class="jv-page-arrow"
+            type="button"
+            :aria-label="t('dashboard.nextPage')"
+            :title="t('dashboard.nextPage')"
+            :disabled="currentPage >= pageCount"
+            @click="goToPage(currentPage + 1)"
+          >
+            <ChevronRight :size="16" :stroke-width="2" />
+          </button>
+          <label class="jv-page-jump">
+            <span>{{ t('dashboard.goToPage') }}</span>
+            <input
+              v-model="pageInput"
+              type="number"
+              min="1"
+              :max="pageCount"
+              :aria-label="t('dashboard.goToPage')"
+              @keydown.enter.prevent="jumpToPage"
+              @blur="jumpToPage"
+            />
+            <span>/ {{ pageCount }}</span>
+          </label>
+        </div>
+      </nav>
     </div>
   </div>
 </template>
