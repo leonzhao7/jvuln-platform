@@ -60,6 +60,10 @@ const sseMessages = ref<TerminalEntry[]>([])
 const terminalVisible = ref(false)
 const collapsedStages = ref(new Set<number>())
 let evtSource: EventSource | null = null
+let statusPollTimer: ReturnType<typeof setInterval> | null = null
+let statusRefreshing = false
+let taskRequestId = 0
+let disposed = false
 
 const stage4Hint = ref('')
 const stage4Uploading = ref(false)
@@ -81,6 +85,9 @@ const filteredDetectionPoints = computed(() => {
 })
 
 const task = computed(() => detail.value?.task)
+const taskActive = computed(() =>
+  task.value?.status === 'RUNNING' || task.value?.status === 'PENDING')
+const analysisActive = computed(() => taskActive.value || sseActive.value)
 const stages = computed(() => detail.value?.stages ?? [])
 const stage4Failed = computed(() =>
   stages.value.some(s => s.stageNum === 4 && s.status === 'FAILED'))
@@ -153,12 +160,19 @@ const articlesByCategory = (articles: any[], category: string) => {
   return articles.filter(a => (a.category || 'other') === category)
 }
 
+const refreshTask = async () => {
+  const requestId = ++taskRequestId
+  const next = await api.getTask(cveId)
+  if (disposed || requestId !== taskRequestId) return false
+  detail.value = next
+  return true
+}
+
 const load = async () => {
   try {
-    detail.value = await api.getTask(cveId)
-    await loadStageData()
+    if (await refreshTask()) await loadStageData()
   } catch {
-    ElMessage.error(t('analysis.loadFailed'))
+    if (!disposed) ElMessage.error(t('analysis.loadFailed'))
   }
 }
 
@@ -240,14 +254,60 @@ const toggleStageGroup = (stageNum: number) => {
   collapsedStages.value = s
 }
 
+const stopStream = () => {
+  evtSource?.close()
+  evtSource = null
+  sseActive.value = false
+}
+
+const stopStatusPolling = () => {
+  if (statusPollTimer !== null) clearInterval(statusPollTimer)
+  statusPollTimer = null
+}
+
+const refreshRunStatus = async () => {
+  if (statusRefreshing || disposed) return
+  statusRefreshing = true
+  try {
+    if (!await refreshTask() || taskActive.value) return
+    stopStatusPolling()
+    stopStream()
+    cancelling.value = false
+    await loadStageData()
+    try {
+      const log = await api.getPipelineLog(cveId)
+      if (!disposed && log.length) {
+        sseMessages.value = log.map(e => formatSseEntry(e.type, e.stageNum, e.message))
+      }
+    } catch {}
+  } catch {
+    // Keep polling when a status request fails so cancellation can still settle.
+  } finally {
+    statusRefreshing = false
+  }
+}
+
+const startStatusPolling = () => {
+  if (disposed || statusPollTimer !== null) return
+  statusPollTimer = setInterval(() => { void refreshRunStatus() }, 2000)
+}
+
 const startStream = () => {
-  if (evtSource) evtSource.close()
+  if (disposed) return
+  stopStream()
+  ++taskRequestId
   sseMessages.value = []
   collapsedStages.value = new Set()
   sseActive.value = true
-  evtSource = new EventSource(`/api/analysis/${cveId}/stream`)
+  const source = new EventSource(`/api/analysis/${cveId}/stream`)
+  evtSource = source
+  startStatusPolling()
+  source.onopen = () => {
+    if (evtSource === source) sseActive.value = true
+  }
 
   const handleEvent = (type: string) => (e: MessageEvent) => {
+    if (evtSource !== source || disposed) return
     let message = e.data ?? ''
     let stageNum = 0
     try {
@@ -257,27 +317,27 @@ const startStream = () => {
     } catch {}
     sseMessages.value.push(formatSseEntry(type, stageNum, message))
     if (type === 'pipeline_done' || type === 'error') {
-      sseActive.value = false
-      cancelling.value = false
-      evtSource?.close()
+      stopStream()
       if (type === 'error' && stageNum === 4) {
         ElMessage.error(message || t('analysis.artifacts.uploadValidationFailed'))
       }
-      load()
+      void refreshRunStatus()
     } else if (type.startsWith('stage_')) {
       load()
     }
   }
 
-  evtSource.addEventListener('stage_start', handleEvent('stage_start'))
-  evtSource.addEventListener('stage_done', handleEvent('stage_done'))
-  evtSource.addEventListener('progress', handleEvent('progress'))
-  evtSource.addEventListener('pipeline_done', handleEvent('pipeline_done'))
-  evtSource.addEventListener('error', handleEvent('error'))
-  evtSource.onerror = () => {
+  source.addEventListener('stage_start', handleEvent('stage_start'))
+  source.addEventListener('stage_done', handleEvent('stage_done'))
+  source.addEventListener('progress', handleEvent('progress'))
+  source.addEventListener('pipeline_done', handleEvent('pipeline_done'))
+  source.addEventListener('error', event => {
+    if (event instanceof MessageEvent) handleEvent('error')(event)
+  })
+  source.onerror = event => {
+    if (event instanceof MessageEvent || evtSource !== source || disposed) return
     sseActive.value = false
-    cancelling.value = false
-    evtSource?.close()
+    void refreshRunStatus()
   }
 }
 
@@ -291,8 +351,11 @@ const cancelTask = async () => {
   cancelling.value = true
   try {
     await api.cancelTask(cveId)
+    startStatusPolling()
+    await refreshRunStatus()
   } catch (e: any) {
     cancelling.value = false
+    void refreshRunStatus()
     ElMessage.error(e?.response?.data?.message ?? t('analysis.cancelFailed'))
   }
 }
@@ -379,6 +442,7 @@ const downloadReport = () => {
 
 onMounted(async () => {
   await load()
+  if (disposed) return
   if (!sseMessages.value.length) {
     try {
       const log = await api.getPipelineLog(cveId)
@@ -389,7 +453,12 @@ onMounted(async () => {
   if (status === 'RUNNING' || status === 'PENDING') startStream()
 })
 
-onUnmounted(() => evtSource?.close())
+onUnmounted(() => {
+  disposed = true
+  ++taskRequestId
+  stopStatusPolling()
+  stopStream()
+})
 
 
 const hasEvidenceList = (value: unknown) =>
@@ -454,11 +523,11 @@ const highlightFile = (path: string, code: string): string => {
           <ScrollText :size="13" :stroke-width="2" style="margin-right:6px" />
           {{ terminalVisible ? t('analysis.hideLog') : t('analysis.showLog') }}
         </el-button>
-        <el-button v-if="sseActive" size="small" type="danger" :loading="cancelling" @click="cancelTask()">
+        <el-button v-if="analysisActive" size="small" type="danger" :loading="cancelling" @click="cancelTask()">
           <Square :size="12" :stroke-width="2.4" style="margin-right:6px" />
           {{ t('analysis.cancelTask') }}
         </el-button>
-        <el-button size="small" :loading="sseActive" @click="rerun()">
+        <el-button size="small" :loading="analysisActive" @click="rerun()">
           <RotateCcw :size="13" :stroke-width="2" style="margin-right:6px" />
           {{ t('analysis.rerunAll') }}
         </el-button>
@@ -522,14 +591,14 @@ const highlightFile = (path: string, code: string): string => {
         <div style="display:flex; align-items:center; gap:12px">
           <el-button
             v-if="selectedStageRecord && selectedStageRecord.status === 'FAILED'"
-            type="warning" size="small" :loading="sseActive"
+            type="warning" size="small" :loading="analysisActive"
             @click="rerun(selectedStage)">
             <Play :size="12" :stroke-width="2.4" style="margin-right:6px" />
             {{ t('analysis.continueStage') }}
           </el-button>
           <el-button
             v-else-if="selectedStageRecord && selectedStageRecord.status === 'COMPLETED'"
-            size="small" :loading="sseActive"
+            size="small" :loading="analysisActive"
             @click="rerun(selectedStage)">
             <RotateCcw :size="13" :stroke-width="2" style="margin-right:6px" />
             {{ t('analysis.rerunStage') }}
@@ -905,10 +974,10 @@ const highlightFile = (path: string, code: string): string => {
                   type="textarea"
                   :rows="3"
                   :placeholder="t('analysis.artifacts.hintPlaceholder')"
-                  :disabled="sseActive || stage4Uploading" />
+                  :disabled="analysisActive || stage4Uploading" />
                 <el-button
                   type="primary" size="small" style="margin-top:10px"
-                  :loading="sseActive" :disabled="stage4Uploading"
+                  :loading="analysisActive" :disabled="stage4Uploading"
                   @click="retryStage4WithHint">
                   {{ t('analysis.artifacts.hintRetryButton') }}
                 </el-button>
@@ -923,14 +992,14 @@ const highlightFile = (path: string, code: string): string => {
                   :limit="1"
                   accept=".zip"
                   :on-change="onStage4FileChange"
-                  :disabled="sseActive || stage4Uploading">
-                  <el-button size="small" :disabled="sseActive || stage4Uploading">
+                  :disabled="analysisActive || stage4Uploading">
+                  <el-button size="small" :disabled="analysisActive || stage4Uploading">
                     {{ t('analysis.artifacts.uploadSelect') }}
                   </el-button>
                 </el-upload>
                 <el-button
                   type="primary" size="small" style="margin-top:10px"
-                  :loading="stage4Uploading" :disabled="sseActive || !stage4UploadFile"
+                  :loading="stage4Uploading" :disabled="analysisActive || !stage4UploadFile"
                   @click="uploadStage4Demo">
                   {{ t('analysis.artifacts.uploadButton') }}
                 </el-button>
@@ -941,7 +1010,7 @@ const highlightFile = (path: string, code: string): string => {
           <div v-if="stageData[4] && (stageData[4].status === 'generated' || stageData[4].status === 'paused')" class="jv-stage4-sections">
 
             <!-- Paused banner -->
-            <div v-if="stageData[4].status === 'paused' && !stage4Failed && !sseActive" class="jv-paused-banner">
+            <div v-if="stageData[4].status === 'paused' && !stage4Failed && !analysisActive" class="jv-paused-banner">
               <div class="jv-paused-title">{{ stageData[4].pauseReason === '用户中止' ? t('analysis.artifacts.pausedByUser') : t('analysis.artifacts.pausedTitle') }}</div>
               <div class="jv-paused-reason">{{ stageData[4].pauseReason }}</div>
               <div style="margin-top:8px; font-size:12px; color:var(--text-secondary)">
