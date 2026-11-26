@@ -49,6 +49,7 @@ interface TerminalEntry {
   stageNum: number
   message: string
   formatted: string
+  isError: boolean
 }
 interface StageGroup {
   stageNum: number
@@ -99,6 +100,21 @@ const selectedStageRecord = computed(() =>
   stages.value.find(s => s.stageNum === selectedStage.value)
 )
 const stage4Data = computed(() => stageData.value[4] ?? null)
+const stage4PocVerdict = computed(() => {
+  const artifacts = stage4Data.value
+  if (artifacts?.validation?.pocVerified === true) return 'verified'
+  const status = artifacts?.poc?.status ?? artifacts?.pocStatus
+  return status === 'unverified' || status === 'skipped' ? status : 'failed'
+})
+const stage4PocUnverifiedAfterStartup = computed(() =>
+  stage4PocVerdict.value === 'unverified' &&
+  stage4Data.value?.validation?.compileOk === true &&
+  stage4Data.value?.validation?.startupOk === true)
+const selectedStageFailure = computed(() => t('analysis.stageFailed', {
+  stage: selectedStage.value,
+  name: stageNames.value[selectedStage.value - 1] ?? '',
+  error: selectedStageRecord.value?.errorMsg ?? '',
+}))
 const isMavenSourceDiff = computed(() => {
   const p = stageData.value[2]?.patchInfo
   return (p?.strategy || p?.strategyName) === 'maven-source-diff'
@@ -206,13 +222,14 @@ const stageLabel = (num: number) => {
 }
 
 const formatSseEntry = (type: string, stageNum: number, message: string): TerminalEntry => {
+  const isError = type === 'error' || (type === 'stage_done' && message.startsWith('failed:'))
   let formatted: string
   switch (type) {
     case 'stage_start':
       formatted = `${stageLabel(stageNum)} ${t('analysis.log.start')}`
       break
     case 'stage_done':
-      formatted = `[OK] ${stageLabel(stageNum)} · ${message}`
+      formatted = `${isError ? '[ERR]' : '[OK]'} ${stageLabel(stageNum)} · ${message}`
       break
     case 'error':
       formatted = `[ERR] ${stageNum ? stageLabel(stageNum) + ' · ' : ''}${message}`
@@ -223,7 +240,7 @@ const formatSseEntry = (type: string, stageNum: number, message: string): Termin
     default:
       formatted = stageNum ? `${stageLabel(stageNum)} · ${message}` : message
   }
-  return { type, stageNum, message, formatted }
+  return { type, stageNum, message, formatted, isError }
 }
 
 const terminalGroups = computed<StageGroup[]>(() => {
@@ -235,12 +252,12 @@ const terminalGroups = computed<StageGroup[]>(() => {
       groups.push(current)
     } else if (current !== null && entry.stageNum === current.stageNum) {
       current.entries.push(entry)
-      if (entry.type === 'error') current.hasError = true
+      if (entry.isError) current.hasError = true
     } else if (entry.stageNum > 0) {
-      current = { stageNum: entry.stageNum, label: stageLabel(entry.stageNum), entries: [entry], hasError: entry.type === 'error' }
+      current = { stageNum: entry.stageNum, label: stageLabel(entry.stageNum), entries: [entry], hasError: entry.isError }
       groups.push(current)
     } else {
-      groups.push({ stageNum: 0, label: '', entries: [entry], hasError: entry.type === 'error' })
+      groups.push({ stageNum: 0, label: '', entries: [entry], hasError: entry.isError })
       current = null
     }
   }
@@ -560,14 +577,14 @@ const highlightFile = (path: string, code: string): string => {
           </div>
           <template v-if="!collapsedStages.has(group.stageNum)">
             <div v-for="(entry, ei) in group.entries" :key="ei"
-                 :class="{ 'jv-term-error': entry.type === 'error', 'jv-term-done': entry.type === 'stage_done' }">
+                 :class="{ 'jv-term-error': entry.isError, 'jv-term-done': !entry.isError && entry.type === 'stage_done' }">
               {{ entry.formatted }}
             </div>
           </template>
         </template>
         <template v-else>
           <div v-for="(entry, ei) in group.entries" :key="ei"
-               :class="{ 'jv-term-error': entry.type === 'error', 'jv-term-done': entry.type === 'pipeline_done' }">
+               :class="{ 'jv-term-error': entry.isError, 'jv-term-done': entry.type === 'pipeline_done' }">
             {{ entry.formatted }}
           </div>
         </template>
@@ -605,8 +622,8 @@ const highlightFile = (path: string, code: string): string => {
           </el-button>
         </div>
       </div>
-      <div v-if="selectedStageRecord?.errorMsg && !stage4Failed" class="jv-stage-error">
-        {{ selectedStageRecord.errorMsg }}
+      <div v-if="selectedStageRecord?.errorMsg && !(selectedStage === 4 && stage4Failed)" class="jv-stage-error">
+        {{ selectedStageFailure }}
       </div>
       <div class="jv-stage-result">
 
@@ -947,10 +964,7 @@ const highlightFile = (path: string, code: string): string => {
 
           </div>
           <div v-else style="text-align:center; padding:40px">
-            <div v-if="stages.find(s => s.stageNum === 3 && s.status === 'FAILED')"
-              style="color:var(--critical)">
-              {{ t('analysis.stage4Failed', { error: stages.find(s => s.stageNum === 3)?.errorMsg ?? '' }) }}
-              <br/>
+            <div v-if="selectedStageRecord?.status === 'FAILED'">
               <el-button style="margin-top:12px" @click="rerun(3)">{{ t('analysis.retryReasoning') }}</el-button>
             </div>
             <div v-else style="color:var(--text-disabled)">{{ t('analysis.reasoningUnavailable') }}</div>
@@ -963,7 +977,13 @@ const highlightFile = (path: string, code: string): string => {
           <!-- Failure recovery: hint retry + manual upload -->
           <div v-if="stage4Failed" class="jv-stage4-recovery-wrap">
             <div style="color:var(--critical); margin-bottom:12px">
-              {{ t('analysis.stage4Failed', { error: stages.find(s => s.stageNum === 4)?.errorMsg ?? '' }) }}
+              {{ selectedStageFailure }}
+            </div>
+            <div v-if="stage4PocUnverifiedAfterStartup" class="jv-stage4-recovery-desc" style="margin-bottom:12px">
+              {{ t('analysis.artifacts.pocUnverifiedSummary') }}
+              <el-button v-if="stageData[3]" link type="primary" @click="selectStage(3)">
+                {{ t('analysis.artifacts.viewReasoning') }}
+              </el-button>
             </div>
             <div class="jv-stage4-recovery">
               <div class="jv-stage4-recovery-card">
@@ -1045,7 +1065,7 @@ const highlightFile = (path: string, code: string): string => {
                 </div>
                 <div class="jv-stage4-plan-card">
                   <div class="jv-stage4-card-label">{{ t('analysis.artifacts.validationPoc') }}</div>
-                  <div class="jv-stage4-card-text" :class="stageData[4].validation.pocVerified ? 'jv-stage4-verdict-ok' : 'jv-stage4-verdict-fail'">{{ stageData[4].validation.pocVerified ? t('analysis.artifacts.verified') : t('analysis.artifacts.failed') }}</div>
+                  <div class="jv-stage4-card-text" :class="stage4PocVerdict === 'verified' ? 'jv-stage4-verdict-ok' : stage4PocVerdict === 'failed' ? 'jv-stage4-verdict-fail' : ''">{{ t(`analysis.artifacts.${stage4PocVerdict}`) }}</div>
                 </div>
               </div>
               <div class="jv-stage4-validation-messages">

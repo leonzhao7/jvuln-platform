@@ -106,6 +106,48 @@ function fixture(t) {
   }
 }
 
+test('marks a failed stage completion as an error in saved and live logs', async t => {
+  const records = [
+    { type: 'stage_start', stageNum: 3, message: 'Vulnerability Reasoning' },
+    { type: 'stage_done', stageNum: 3, message: 'completed' },
+    { type: 'stage_start', stageNum: 4, message: 'Artifact Generation' },
+    { type: 'stage_done', stageNum: 4, message: 'failed: PoC verification failed: no impact evidence' },
+  ]
+  for (const live of [false, true]) {
+    const f = fixture(t)
+    f.serverStatus = live ? 'RUNNING' : 'FAILED'
+    f.api.getPipelineLog = async () => live ? [] : records
+    await f.mount()
+    if (live) {
+      for (const { type, ...event } of records) f.sources[0].message(type, event)
+      await flush()
+    }
+
+    const [reasoning, artifacts] = f.state.terminalGroups.value
+    assert.equal(reasoning.hasError, false)
+    assert.match(reasoning.entries[0].formatted, /^\[OK\]/)
+    assert.equal(artifacts.hasError, true)
+    assert.match(artifacts.entries[0].formatted, /^\[ERR\].*no impact evidence$/)
+  }
+})
+
+test('shows an unverified PoC separately from a build or startup failure', async t => {
+  const f = fixture(t)
+  f.serverStatus = 'FAILED'
+  f.api.getArtifacts = async () => ({
+    poc: { status: 'unverified' },
+    validation: { compileOk: true, startupOk: true, pocVerified: false },
+  })
+  await f.mount()
+
+  assert.equal(f.state.stage4Failed.value, true)
+  assert.equal(f.state.stage4PocVerdict.value, 'unverified')
+  assert.equal(f.state.stage4PocUnverifiedAfterStartup.value, true)
+
+  f.state.stageData.value[4].validation.startupOk = false
+  assert.equal(f.state.stage4PocUnverifiedAfterStartup.value, false)
+})
+
 test('cancel refreshes a completed cancellation when its SSE notification is missing', async t => {
   const f = fixture(t)
   await f.mount()

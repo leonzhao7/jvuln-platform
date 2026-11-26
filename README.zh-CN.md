@@ -13,9 +13,9 @@ jvuln-platform/
 │   ├── jvuln-pipeline    # 5 阶段 Pipeline 引擎 + SSE 进度推送
 │   ├── jvuln-collector   # Stage 1: 情报采集 (NVD/GHSA/OSV/Gitee)
 │   ├── jvuln-patcher     # Stage 2: 补丁定位 + Maven diff 兜底
-│   ├── jvuln-analyzer    # Stage 3: JavaParser 静态分析 + Diff 过滤
+│   ├── jvuln-analyzer    # Stage 2: JavaParser 静态分析 + Diff 过滤
 │   ├── jvuln-llm         # AI 抽象层 (Anthropic + OpenAI-compatible)
-│   ├── jvuln-generator   # Stage 5: 产物生成
+│   ├── jvuln-generator   # 阶段 4–5：产物和报告生成
 │   └── jvuln-store       # 存储层 (H2 + 文件系统 workspace)
 ├── frontend/         # Vue 3 + TypeScript + Vite + Element Plus
 └── docs/             # 设计文档
@@ -108,10 +108,10 @@ UI 支持中英文切换：
 | 阶段 | 名称 | 说明 |
 |------|------|------|
 | 1 | Intelligence Collection / 情报采集 | 从 NVD、GHSA、OSV、Gitee、Maven 和参考链接采集 CVE 数据，并补全源码仓库、组件和受影响版本线索 |
-| 2 | Patch Locating / 补丁定位 | 优先定位修复 commit；缺失时回退到 Maven source diff，并允许 AI 补全仓库、坐标和修复版本后重试；阶段末提取补丁证据，包括变更模块、漏洞类别投票和证据信号 |
-| 3 | Code Analysis / 代码分析 | 过滤相关 diff 文件，解析 Java AST，匹配 CWE 模式，并把 Stage 1 公告声明与 Stage 2 补丁证据校验为 `vulnerabilityFacts` |
-| 4 | Vulnerability Reasoning / 漏洞推理 | 使用 LLM 推理触发链、根因、修复质量和检测要点，并以 Stage 3 `vulnerabilityFacts` 作为主要漏洞事实 |
-| 5 | Vulnerability Education Lab / 漏洞教学演示 | 基于 Stage 3 事实和 Stage 4 推理生成本地教学用复现项目、PoC 脚本和教学报告。采用 agent + 后端验证协作模式，显式区分计划、最小生成、编译修复、启动修复、PoC 修复和报告收尾阶段。 |
+| 2 | Patch Analysis / 补丁分析 | 定位修复补丁，分析相关 Java 改动，并将补丁证据与公告核对为 `vulnerabilityFacts` |
+| 3 | AI Reasoning / AI 推理 | 根据第 2 阶段的事实分析漏洞根因、影响、修复和检测要点 |
+| 4 | Artifact Generation / 产物生成 | 生成教学演示，分别验证编译、启动和 PoC |
+| 5 | Report Generation / 报告生成 | 汇总前面阶段的结果，生成分析报告 |
 
 分析 Pipeline 支持断点续跑和指定阶段重跑。已完成阶段可从 workspace 文件缓存读取，`fromStage` 可强制从指定阶段重新执行。
 
@@ -158,25 +158,25 @@ backend/workspace/CVE-xxxx-xxxxx/
 ├── stages/
 │   ├── 1_intelligence.json
 │   ├── 2_patch.json
-│   ├── 3_analysis.json
-│   ├── 4_reasoning.json
-│   └── 5_artifacts.json
+│   ├── 3_reasoning.json
+│   ├── 4_artifacts.json
+│   └── 5_report.json
 ├── patches/
 │   ├── fix.diff
 │   └── source/{before,after}/
 ├── vuln-demo/        # 生成的 Spring Boot 漏洞复现项目
 ├── poc/
 ├── report/
-└── scan-{projectName}/   # Stage 6 产品扫描结果
+└── scan-{projectName}/   # 产品扫描结果
     ├── scan-result.json
     ├── trigger-chain.json
     ├── verify-exploit.py
     └── remediation.md
 ```
 
-## Stage 5：教学演示生成
+## 第 4 阶段：教学演示生成
 
-Stage 5 生成完整的漏洞复现教学环境：
+第 4 阶段生成并验证教学演示。如果 PoC 仍未验证，第 3 阶段的 AI 推理仍可查看，流水线会在第 5 阶段生成报告前停止。
 
 **设计理念：** 漏洞存在于库/容器本身，而非应用代码。生成的 Demo 通过配置漏洞组件来暴露其自然的漏洞代码路径，而不是在自定义控制器中模拟漏洞行为。
 
@@ -188,12 +188,12 @@ Stage 5 生成完整的漏洞复现教学环境：
 3. **后端验证驱动修复**
    - 每次关键写入后，后端自动执行编译、启动和 PoC 验证。
    - 根据验证结果切换到编译修复、启动修复或 PoC 修复阶段。
-4. **报告收尾**
-   - 当后端验证通过后，再生成/修订 `report/report.md` 并结束。
+4. **生成报告**
+   - 第 4 阶段成功后，由第 5 阶段写入 `report/report.md`。
 
 **当前关键特性：**
 - 80 轮硬上限，但目标是尽量少轮数完成。
-- 保留 `5_memory.json` 记录失败上下文，重跑时作为上下文提示，不直接恢复旧控制流。
+- 保留 `4_memory.json` 记录失败上下文，重跑时作为上下文提示，不直接恢复旧控制流。
 - 启动前会清理同一 workspace 的残留 demo 进程，并诊断 `18080` 端口占用，避免把环境问题误当成代码问题。
 - 后端验证通过时，以后端证据为准；reviewer 即使返回 `unverified`，也不会再阻止完成。
 

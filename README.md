@@ -13,9 +13,9 @@ jvuln-platform/
 │   ├── jvuln-pipeline    # 5-stage Pipeline engine + SSE progress
 │   ├── jvuln-collector   # Stage 1: intelligence collection (NVD/GHSA/OSV/Gitee)
 │   ├── jvuln-patcher     # Stage 2: patch locating + Maven diff fallback
-│   ├── jvuln-analyzer    # Stage 3: JavaParser static analysis + diff filtering
+│   ├── jvuln-analyzer    # Stage 2: JavaParser static analysis + diff filtering
 │   ├── jvuln-llm         # AI abstraction layer (Anthropic + OpenAI-compatible)
-│   ├── jvuln-generator   # Stage 5: artifact generation
+│   ├── jvuln-generator   # Stages 4–5: artifact and report generation
 │   └── jvuln-store       # Storage layer (H2 + filesystem workspace)
 ├── frontend/         # Vue 3 + TypeScript + Vite + Element Plus
 └── docs/             # Design documentation
@@ -108,14 +108,14 @@ The language switcher is in the header. The selected language is persisted in `l
 | Stage | Name | Description |
 |-------|------|-------------|
 | 1 | Intelligence Collection | Collect CVE data from NVD, GHSA, OSV, Gitee, Maven, and references, then backfill source repo, artifact, and affected-version clues |
-| 2 | Patch Locating | Prefer fixing commits; fall back to Maven source diff and AI-driven enrichment, then extract patch evidence such as changed modules, category votes, and signals |
-| 3 | Code Analysis | Filter relevant diff files, parse Java AST, match CWE patterns, and reconcile Stage 1 advisory claims against Stage 2 patch evidence into `vulnerabilityFacts` |
-| 4 | Vulnerability Reasoning | Use the active LLM to reason about trigger chain, root cause, fix quality, and detection points, with Stage 3 `vulnerabilityFacts` as the primary CVE identity |
-| 5 | Vulnerability Education Lab | Generate a local educational demo project, PoC scripts, and a report from Stage 3 facts plus Stage 4 reasoning. Uses an agent plus backend-controlled validation, with explicit plan, compile-fix, startup-fix, PoC-fix, and report phases. |
+| 2 | Patch Analysis | Locate the fix, analyze relevant Java changes, and reconcile patch evidence with advisory claims into `vulnerabilityFacts` |
+| 3 | AI Reasoning | Use the Stage 2 facts to explain the root cause, impact, fix, and detection points |
+| 4 | Artifact Generation | Generate the educational demo and validate its build, startup, and PoC separately |
+| 5 | Report Generation | Write the analysis report from the previous stages |
 
 The analysis Pipeline supports resume and rerun. Completed stages can be loaded from workspace files, and `fromStage` can force rerun from a selected stage.
 
-Stage 1 now also searches Gitee issues and can recover `sourceRepo`, `artifactId`, and `affectedTo` from NVD CPE data, reference URLs, and advisory text. Stage 2 can continue from partial Maven coordinates, infer `groupId` from Maven Search when only `artifactId` is known, and re-run deterministic strategies after AI returns enriched repo/version hints. Stage 2 also writes `patchEvidence`; Stage 3 upgrades that evidence into `vulnerabilityFacts`, so later stages can correct inaccurate or conflicting CVE titles/descriptions.
+Stage 1 also searches Gitee issues and can recover `sourceRepo`, `artifactId`, and `affectedTo` from NVD CPE data, reference URLs, and advisory text. Stage 2 can continue from partial Maven coordinates, infer `groupId` from Maven Search when only `artifactId` is known, and re-run deterministic strategies after AI returns enriched repo/version hints. Stage 2 reconciles patch evidence into `vulnerabilityFacts`, so later stages can correct inaccurate or conflicting CVE titles and descriptions.
 
 **Product Vulnerability Detection** is still available, but it is a separate scan workflow rather than one of the 5 analysis stages above.
 
@@ -158,25 +158,25 @@ backend/workspace/CVE-xxxx-xxxxx/
 ├── stages/
 │   ├── 1_intelligence.json
 │   ├── 2_patch.json
-│   ├── 3_analysis.json
-│   ├── 4_reasoning.json
-│   └── 5_artifacts.json
+│   ├── 3_reasoning.json
+│   ├── 4_artifacts.json
+│   └── 5_report.json
 ├── patches/
 │   ├── fix.diff
 │   └── source/{before,after}/
 ├── vuln-demo/        # Generated Spring Boot reproduction project
 ├── poc/
 ├── report/
-└── scan-{projectName}/   # Stage 6 product scan results
+└── scan-{projectName}/   # Product scan results
     ├── scan-result.json
     ├── trigger-chain.json
     ├── verify-exploit.py
     └── remediation.md
 ```
 
-## Stage 5: Education Lab Generation
+## Stage 4: Education Lab Generation
 
-Stage 5 generates a complete educational environment for vulnerability reproduction:
+Stage 4 generates and validates the educational demo. If the PoC remains unverified, the Stage 3 reasoning is still available, and the pipeline stops before Stage 5 writes the report.
 
 **Design Philosophy:** The vulnerability lives in the library/container, not in application code. Generated demos configure the vulnerable component to expose its natural code path, rather than simulating vulnerability behavior in custom controllers.
 
@@ -188,12 +188,12 @@ Stage 5 generates a complete educational environment for vulnerability reproduct
 3. **Backend validation drives repairs**
    - After key writes, the backend automatically validates compile, startup, and PoC behavior.
    - The backend then narrows the next step to compile fix, startup fix, or PoC fix.
-4. **Report only after evidence is green**
-   - When backend validation is green, the agent writes or updates `report/report.md` and finishes.
+4. **Generate the report**
+   - On successful completion of Stage 4, Stage 5 writes `report/report.md`.
 
-**Current Stage 5 behavior:**
+**Current Stage 4 behavior:**
 - Hard cap of 80 turns, but optimized to finish in as few real turns as possible.
-- `5_memory.json` preserves failure context across reruns, but reruns start with a fresh turn budget.
+- `4_memory.json` preserves failure context across reruns, but reruns start with a fresh turn budget.
 - Before startup validation, the backend cleans up stale demo processes in the same workspace and diagnoses port `18080` conflicts explicitly.
 - If backend validation proves compile/startup/PoC success, backend evidence wins over a reviewer LLM that still says `unverified`.
 
