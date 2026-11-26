@@ -15,6 +15,7 @@ Return strict JSON with this shape:
 
 Rules:
 - Treat Stage 3 vulnerability facts as the primary CVE identity. If CVE intelligence conflicts with those facts, evaluate against the Stage 3 facts.
+- Use Stage 1 PoC/EXP findings as the primary reference for the intended request flow, payload, prerequisites, and impact. Compare the generated PoC against those concrete details and explain material deviations; do not accept the reference's own success claim without matching execution evidence from this lab.
 - The goal is to demonstrate successful exploitation, NOT to verify a patch.
 - Verdict "verified" means the PoC successfully exploited the vulnerability and achieved the CVE's impact.
 - Be strict. Do not accept a generic HTTP status code, stack trace, or endpoint response as proof unless it directly satisfies the verification plan's success criteria.

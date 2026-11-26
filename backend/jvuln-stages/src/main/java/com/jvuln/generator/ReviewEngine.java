@@ -40,6 +40,7 @@ class ReviewEngine {
 
     VerificationReview reviewGeneratedArtifacts(PipelineContext ctx, AgentContext agentCtx, JsonNode finishSummary,
                                                 String intelligence, String referenceAnalysis,
+                                                String pocExpFindings,
                                                 String vulnerabilityFacts,
                                                 String triggerChain, String rootCause, String patchDiff,
                                                 String artifact) {
@@ -49,6 +50,7 @@ class ReviewEngine {
             Map<String, String> vars = new HashMap<>();
             vars.put("intelligence", intelligence);
             vars.put("reference_analysis", referenceAnalysis);
+            vars.put("poc_exp_findings", pocExpFindings);
             vars.put("vulnerability_facts", vulnerabilityFacts);
             vars.put("trigger_chain", triggerChain);
             vars.put("root_cause", rootCause);

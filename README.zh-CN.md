@@ -78,6 +78,16 @@ npm run dev
 - **Activate / 激活**：将该配置设为 Pipeline 当前使用的 LLM。
 - **Test / 测试**：发送轻量请求验证连通性和凭证有效性。
 
+### Stage 1 PoC/EXP 情报
+
+Stage 1 可使用 Tavily 搜索 CVE 对应的公开 PoC/EXP。GitHub 项目会下载默认分支的完整文件快照到 `references/poc-repositories/`；其他公开 URL 会提交给 MinerU 提取，并将 Markdown 保存到 `references/poc-exp/`。Stage 4 会优先参考这些材料。
+
+Tavily 搜索遇到超时、网络异常或 HTTP 408/429/5xx 时，最多自动重试 3 次（共 4 次请求），采用指数退避；凭据错误等其他 HTTP 4xx 不重试。界面会显示最终失败原因和实际请求次数，并区分「搜索成功但无结果」与「未配置凭据」。搜索失败不影响 Stage 1 收集其他情报，之后可从 Stage 1 重新运行。
+
+在设置页的「PoC/EXP 服务凭据」中保存 Tavily API Key 和 MinerU API Token，即可启用搜索和网页提取，保存后用于后续请求，无需重启。页面配置优先于环境变量 `TAVILY_API_KEY` 和 `MINERU_API_TOKEN`；输入留空会保留当前凭据，勾选清除后移除页面配置并回退到环境变量（如有）。接口只返回配置状态和来源，不返回凭据原文。
+
+GitHub 公开项目无需令牌即可下载；可设置 `GITHUB_TOKEN` 提高 API 限额。单个项目归档默认上限为 128 MiB，可通过 `POC_EXP_GITHUB_MAX_ARCHIVE_BYTES` 调整。未配置 Tavily 时会跳过搜索；未配置 MinerU 时仍保存搜索摘要，但跳过非 GitHub 页面的正文提取。
+
 ## 前端界面与本地化
 
 前端使用 IBM Carbon 风格的深色主题：方正组件、高对比暗色表面、蓝色主操作、语义化状态颜色。

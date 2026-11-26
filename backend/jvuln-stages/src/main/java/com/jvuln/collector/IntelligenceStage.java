@@ -7,6 +7,7 @@ import com.jvuln.pipeline.stage.Stage;
 import com.jvuln.store.model.CveIntelligence;
 import com.jvuln.store.model.DescriptionAdjudication;
 import com.jvuln.store.model.EvidenceResult;
+import com.jvuln.store.model.PocExpSearchResult;
 import com.jvuln.store.model.SourceResult;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -29,6 +30,7 @@ public class IntelligenceStage implements Stage {
     private final LinkContentAnalyzer linkContentAnalyzer;
     private final IntelligenceAssembler assembler;
     private final PatchCommitInferer patchCommitInferer;
+    private final PocExpCollector pocExpCollector;
 
     @Autowired
     public IntelligenceStage(List<IntelSource> sources,
@@ -37,7 +39,8 @@ public class IntelligenceStage implements Stage {
                              EvidenceCollector evidenceCollector,
                              IntelligenceAssembler assembler,
                              PatchCommitInferer patchCommitInferer,
-                             LinkContentAnalyzer linkContentAnalyzer) {
+                             LinkContentAnalyzer linkContentAnalyzer,
+                             PocExpCollector pocExpCollector) {
         this.sources = supportedSources(sources);
         this.sourceCollector = sourceCollector;
         this.articleClassifier = articleClassifier;
@@ -45,6 +48,19 @@ public class IntelligenceStage implements Stage {
         this.linkContentAnalyzer = linkContentAnalyzer;
         this.assembler = assembler;
         this.patchCommitInferer = patchCommitInferer;
+        this.pocExpCollector = pocExpCollector;
+    }
+
+    /** Compatibility constructor used by tests and integrations predating PoC/EXP collection. */
+    public IntelligenceStage(List<IntelSource> sources,
+                             SourceCollector sourceCollector,
+                             ArticleClassifier articleClassifier,
+                             EvidenceCollector evidenceCollector,
+                             IntelligenceAssembler assembler,
+                             PatchCommitInferer patchCommitInferer,
+                             LinkContentAnalyzer linkContentAnalyzer) {
+        this(sources, sourceCollector, articleClassifier, evidenceCollector, assembler,
+                patchCommitInferer, linkContentAnalyzer, null);
     }
 
     /** Compatibility constructor used by lightweight stage tests and integrations. */
@@ -70,6 +86,10 @@ public class IntelligenceStage implements Stage {
         context.reportProgress("Collecting NVD, GHSA, and OSV intelligence concurrently");
         List<SourceResult> sourceResults = sourceCollector.collect(cveId, sources);
         IntelligenceAssembler.Draft draft = assembler.merge(cveId, sourceResults);
+        PocExpSearchResult pocExpSearch = pocExpCollector == null
+                ? PocExpSearchResult.notConfigured()
+                : pocExpCollector.collect(cveId,
+                        context.getWorkspaceManager().getCvePath(cveId), context::reportProgress);
         long successCount = sourceResults.stream().filter(SourceResult::isSuccess).count();
         context.reportProgress("Collected from " + successCount + "/" + sources.size()
                 + " public intelligence sources");
@@ -77,7 +97,8 @@ public class IntelligenceStage implements Stage {
         if (successCount == 0) {
             String message = "No public intelligence source succeeded";
             CveIntelligence partial = draft.toIntelligence("", Collections.emptyList(),
-                    Collections.emptyList(), DescriptionAdjudication.notRun(message));
+                    Collections.emptyList(), DescriptionAdjudication.notRun(message))
+                    .withPocExpSearchResult(pocExpSearch);
             return persistFailure(context, partial, message);
         }
 
@@ -110,12 +131,14 @@ public class IntelligenceStage implements Stage {
         } catch (ArticleClassifier.ClassificationException e) {
             String message = e.getCode() + ": " + e.getMessage();
             CveIntelligence partial = draft.toIntelligence("", e.getPartialArticles(),
-                    Collections.emptyList(), DescriptionAdjudication.notRun(message));
+                    Collections.emptyList(), DescriptionAdjudication.notRun(message))
+                    .withPocExpSearchResult(pocExpSearch);
             return persistFailure(context, partial, message);
         } catch (Exception e) {
             String message = "Reference classification failed: " + errorMessage(e, 500);
             CveIntelligence partial = draft.toIntelligence("", Collections.emptyList(),
-                    Collections.emptyList(), DescriptionAdjudication.notRun(message));
+                    Collections.emptyList(), DescriptionAdjudication.notRun(message))
+                    .withPocExpSearchResult(pocExpSearch);
             return persistFailure(context, partial, message);
         }
 
@@ -140,13 +163,15 @@ public class IntelligenceStage implements Stage {
         } catch (Exception e) {
             String message = "Evidence collection failed: " + errorMessage(e, 500);
             CveIntelligence partial = draft.toIntelligence("", classified,
-                    Collections.emptyList(), DescriptionAdjudication.notRun(message), referenceAnalysis);
+                    Collections.emptyList(), DescriptionAdjudication.notRun(message), referenceAnalysis)
+                    .withPocExpSearchResult(pocExpSearch);
             return persistFailure(context, partial, message);
         }
 
         CveIntelligence complete = draft.toIntelligence(
                 draft.getDescription(), classified, evidence,
-                DescriptionAdjudication.notRun(""), referenceAnalysis);
+                DescriptionAdjudication.notRun(""), referenceAnalysis)
+                .withPocExpSearchResult(pocExpSearch);
         context.getWorkspaceManager().writeStageData(cveId, number(), complete);
         return StageResult.success(number(), name(), complete);
     }

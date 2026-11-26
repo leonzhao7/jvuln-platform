@@ -63,6 +63,9 @@ class ContextBuilder {
         sb.append("BACKEND CONTEXT PACKET\n");
         sb.append("Turn: ").append(turn).append("/").append(maxAgentTurns);
         sb.append("  Phase: ").append(ctx.phase == null ? "" : ctx.phase.name()).append("\n");
+        sb.append("No-progress turns: ").append(ctx.noProgressTurns).append("/")
+                .append(GeneratorConstants.MAX_NO_PROGRESS_TURNS);
+        sb.append("  Distinct file/log observations: ").append(ctx.inspectedContent.size()).append("\n");
 
         if (freshContext) {
             if (ctx.lastDirective != null) {
@@ -102,7 +105,15 @@ class ContextBuilder {
         sb.append("\n## Changes Since Last Turn\n");
         sb.append(diffFromPrevious.isEmpty() ? "(no file changes)" : diffFromPrevious).append("\n");
 
-        sb.append("\nCall write_files directly to fix issues. Only use read_file if a file is marked truncated or missing.");
+        if (ctx.phase == AgentPhase.PLAN) {
+            sb.append("\nCall submit_plan first, then inspect the available PoC/EXP material before writing files.");
+        } else if (ctx.phase == AgentPhase.GENERATE_MINIMAL) {
+            sb.append("\nContinue inspecting relevant PoC/EXP files as needed within the total turn budget. ")
+                    .append("New inspected content counts as progress. Once the entry point, payload, and prerequisites ")
+                    .append("are understood, use write_files for the minimal runnable candidate.");
+        } else {
+            sb.append("\nCall write_files directly to fix issues. Only use read_file if a file is marked truncated or missing.");
+        }
         return sb.toString();
     }
 

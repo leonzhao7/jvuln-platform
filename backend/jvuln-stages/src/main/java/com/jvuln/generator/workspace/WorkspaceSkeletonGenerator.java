@@ -1,6 +1,7 @@
 package com.jvuln.generator.workspace;
 
 import com.jvuln.store.entity.JavaProfile;
+import com.jvuln.util.JavaProfileUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -37,6 +38,9 @@ public class WorkspaceSkeletonGenerator {
 
         String pom = buildPomXml(profile);
         writeSkeletonFile(vulnDemoPath.resolve("pom.xml"), pom, false, false);
+        if (JavaProfileUtils.fillEmptyMavenJavaVersion(vulnDemoPath.resolve("pom.xml"), profile)) {
+            log.info("Repaired empty java.version in existing baseline POM");
+        }
 
         String app = buildMainClass();
         writeSkeletonFile(vulnDemoPath.resolve("src/main/java/com/jvuln/demo/Application.java"), app, false, false);
@@ -79,7 +83,7 @@ public class WorkspaceSkeletonGenerator {
                 + "    <version>0.0.1-SNAPSHOT</version>\n"
                 + "    <packaging>jar</packaging>\n"
                 + "    <properties>\n"
-                + "        <java.version>" + profile.getMavenJavaVersion() + "</java.version>\n"
+                + "        <java.version>" + JavaProfileUtils.resolveMavenJavaVersion(profile) + "</java.version>\n"
                 + "        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>\n"
                 + "    </properties>\n"
                 + "    <dependencies>\n"

@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { api, type LlmConfig, type JavaProfile, type ProxySettings } from '../api'
+import {
+  api, type LlmConfig, type JavaProfile, type ProxySettings,
+  type PocExpCredentialStatus,
+} from '../api'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from '../i18n'
 import {
-  BrainCircuit, Coffee, Network, Plus, Plug, Pencil, Trash2,
+  BrainCircuit, Coffee, KeyRound, Network, Plus, Plug, Pencil, Trash2,
   CheckCircle2, XCircle, SlidersHorizontal,
 } from 'lucide-vue-next'
 
@@ -227,6 +230,50 @@ const deleteProfile = async (p: JavaProfile) => {
   }
 }
 
+/* ── PoC/EXP Credentials ── */
+const credentialStatus = ref<PocExpCredentialStatus>({
+  tavilyConfigured: false,
+  tavilySource: 'missing',
+  mineruConfigured: false,
+  mineruSource: 'missing',
+})
+const credentialForm = ref({ tavilyApiKey: '', mineruApiToken: '' })
+const clearCredential = ref({ tavily: false, mineru: false })
+const credentialLoading = ref(false)
+const credentialSaving = ref(false)
+
+const loadPocExpCredentials = async () => {
+  credentialLoading.value = true
+  try {
+    credentialStatus.value = await api.getPocExpCredentials()
+  } catch {
+    ElMessage.error(t('pocExpCredentials.loadFailed'))
+  } finally {
+    credentialLoading.value = false
+  }
+}
+
+const credentialSourceLabel = (source: PocExpCredentialStatus['tavilySource']) =>
+  t(`pocExpCredentials.source.${source}`)
+
+const savePocExpCredentials = async () => {
+  credentialSaving.value = true
+  try {
+    credentialStatus.value = await api.updatePocExpCredentials({
+      ...credentialForm.value,
+      clearTavily: clearCredential.value.tavily,
+      clearMineru: clearCredential.value.mineru,
+    })
+    credentialForm.value = { tavilyApiKey: '', mineruApiToken: '' }
+    clearCredential.value = { tavily: false, mineru: false }
+    ElMessage.success(t('pocExpCredentials.saveSuccess'))
+  } catch (e: any) {
+    ElMessage.error(e.response?.data?.error ?? t('pocExpCredentials.saveFailed'))
+  } finally {
+    credentialSaving.value = false
+  }
+}
+
 /* ── Proxy & Timeouts ── */
 const emptyProxyForm = (): ProxySettings => ({
   proxyType: 'NONE',
@@ -298,6 +345,7 @@ onMounted(() => {
   loadConfigs()
   loadJavaProfiles()
   loadProxy()
+  loadPocExpCredentials()
 })
 </script>
 
@@ -455,6 +503,72 @@ onMounted(() => {
         </div>
       </template>
     </el-dialog>
+
+    <!-- PoC/EXP service credentials -->
+    <el-card class="jv-settings-card" v-loading="credentialLoading">
+      <template #header>
+        <div class="jv-card-head">
+          <span class="jv-panel-head-icon"><KeyRound :size="14" :stroke-width="2" /></span>
+          <span class="jv-panel-head-title">{{ t('pocExpCredentials.title') }}</span>
+        </div>
+      </template>
+
+      <p class="jv-credential-description">{{ t('pocExpCredentials.description') }}</p>
+      <el-form :model="credentialForm" label-position="top" class="jv-proxy-form"
+        :disabled="credentialLoading || credentialSaving">
+        <div class="jv-field-grid is-2">
+          <el-form-item>
+            <template #label>
+              <div class="jv-credential-label">
+                <span>{{ t('pocExpCredentials.tavilyApiKey') }}</span>
+                <el-tag :type="credentialStatus.tavilyConfigured ? 'success' : 'info'" size="small">
+                  {{ credentialSourceLabel(credentialStatus.tavilySource) }}
+                </el-tag>
+              </div>
+            </template>
+            <el-input v-model="credentialForm.tavilyApiKey" type="password" show-password
+              autocomplete="new-password"
+              :aria-label="t('pocExpCredentials.tavilyApiKey')"
+              :disabled="clearCredential.tavily"
+              :placeholder="credentialStatus.tavilyConfigured
+                ? t('pocExpCredentials.keepExisting') : t('pocExpCredentials.tavilyPlaceholder')" />
+            <el-checkbox v-model="clearCredential.tavily" class="jv-credential-clear"
+              :disabled="credentialStatus.tavilySource !== 'database'">
+              {{ t('pocExpCredentials.clearSaved') }}
+            </el-checkbox>
+          </el-form-item>
+
+          <el-form-item>
+            <template #label>
+              <div class="jv-credential-label">
+                <span>{{ t('pocExpCredentials.mineruApiToken') }}</span>
+                <el-tag :type="credentialStatus.mineruConfigured ? 'success' : 'info'" size="small">
+                  {{ credentialSourceLabel(credentialStatus.mineruSource) }}
+                </el-tag>
+              </div>
+            </template>
+            <el-input v-model="credentialForm.mineruApiToken" type="password" show-password
+              autocomplete="new-password"
+              :aria-label="t('pocExpCredentials.mineruApiToken')"
+              :disabled="clearCredential.mineru"
+              :placeholder="credentialStatus.mineruConfigured
+                ? t('pocExpCredentials.keepExisting') : t('pocExpCredentials.mineruPlaceholder')" />
+            <el-checkbox v-model="clearCredential.mineru" class="jv-credential-clear"
+              :disabled="credentialStatus.mineruSource !== 'database'">
+              {{ t('pocExpCredentials.clearSaved') }}
+            </el-checkbox>
+          </el-form-item>
+        </div>
+
+        <p class="jv-credential-description">{{ t('pocExpCredentials.fallbackHint') }}</p>
+
+        <div class="jv-proxy-actions">
+          <el-button type="primary" :loading="credentialSaving" @click="savePocExpCredentials">
+            {{ t('common.save') }}
+          </el-button>
+        </div>
+      </el-form>
+    </el-card>
 
     <!-- Java Profiles -->
     <el-card class="jv-settings-card">

@@ -29,7 +29,7 @@ class ToolDefinitionBuilder {
         planSchema.put("properties", planProps);
         planSchema.put("required", Arrays.asList("goal", "firstBatchFiles", "validationSequence"));
         allTools.add(new LlmRequest.ToolDef("submit_plan",
-                "Submit the execution plan before build/start/write/validate actions. You may call submit_plan first and then continue with write_files in the same turn.",
+                "Submit the execution plan before write/validate actions. Then inspect the available PoC/EXP material before writing the minimal candidate.",
                 planSchema));
 
         Map<String, Object> batchWriteSchema = new LinkedHashMap<>();
@@ -59,7 +59,7 @@ class ToolDefinitionBuilder {
         readSchema.put("properties", readProps);
         readSchema.put("required", Collections.singletonList("path"));
         allTools.add(new LlmRequest.ToolDef("read_file",
-                "Read a full source, config, or report file from the workspace.",
+                "Read a source, config, report, or Stage 1 PoC/EXP reference file from the workspace.",
                 readSchema));
 
         Map<String, Object> readLogSchema = new LinkedHashMap<>();

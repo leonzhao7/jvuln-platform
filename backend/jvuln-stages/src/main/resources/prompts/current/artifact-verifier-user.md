@@ -1,5 +1,8 @@
 Review whether the generated Stage 4 artifacts satisfy the CVE verification plan.
 
+## Stage 1 PoC/EXP Findings — Primary Behavior References
+{{poc_exp_findings}}
+
 ## CVE Intelligence
 {{intelligence}}
 

@@ -1,6 +1,7 @@
 package com.jvuln.generator;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.jvuln.util.SafePathResolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -10,6 +11,7 @@ import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 
 @Component
@@ -40,27 +42,26 @@ class AgentToolExecutor {
     String doReadFile(AgentContext ctx, JsonNode input) throws IOException {
         String path = input.path("path").asText("");
         if (path.isEmpty()) return "Error: path is required";
-        if (path.contains("..")) return "Error: path traversal not allowed";
-
-        Path target = ctx.cvePath.resolve(path);
-        if (!Files.exists(target)) return "Error: file not found: " + path;
+        Path target = SafePathResolver.resolveExistingUnder(ctx.cvePath, path);
+        if (!Files.isRegularFile(target)) return "Error: not a file: " + path;
 
         byte[] bytes = Files.readAllBytes(target);
-        return new String(bytes, StandardCharsets.UTF_8);
+        String content = new String(bytes, StandardCharsets.UTF_8);
+        ctx.inspectedContent.record(target.toString(), content);
+        return content;
     }
 
     String doReadLog(AgentContext ctx, JsonNode input) throws IOException {
         String path = input.path("path").asText("");
         if (path.isEmpty()) return "Error: path is required";
-        if (path.contains("..")) return "Error: path traversal not allowed";
-
-        Path target = ctx.cvePath.resolve(path);
-        if (!Files.exists(target)) return "Error: file not found: " + path;
-        if (Files.isDirectory(target)) return "Error: not a file: " + path;
+        Path target = SafePathResolver.resolveExistingUnder(ctx.cvePath, path);
+        if (!Files.isRegularFile(target)) return "Error: not a file: " + path;
 
         int requestedTailBytes = input.path("tailBytes").asInt(OUTPUT_TRUNCATE);
         int tailBytes = Math.max(1, Math.min(requestedTailBytes, PROCESS_OUTPUT_BUFFER));
-        return readTailBytes(target, tailBytes);
+        String content = readTailBytes(target, tailBytes);
+        ctx.inspectedContent.record(target.toString(), content);
+        return content;
     }
 
     String readTailBytes(Path target, int tailBytes) throws IOException {
@@ -106,7 +107,12 @@ class AgentToolExecutor {
 
         Path target = ctx.cvePath.resolve(path);
         Files.createDirectories(target.getParent());
-        Files.write(target, content.getBytes(StandardCharsets.UTF_8));
+        byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+        boolean changed = !Files.exists(target) || !Arrays.equals(Files.readAllBytes(target), bytes);
+        Files.write(target, bytes);
+        if (changed) {
+            ctx.artifactRevisions++;
+        }
         if (path.endsWith(".sh")) {
             target.toFile().setExecutable(true);
         }

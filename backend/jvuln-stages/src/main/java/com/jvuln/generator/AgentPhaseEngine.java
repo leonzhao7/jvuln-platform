@@ -63,13 +63,15 @@ class AgentPhaseEngine {
                 gap = "execution_plan_missing";
                 expected = "A concise execution plan with first batch files, validation sequence, and report strategy.";
                 actual = "No accepted execution plan is stored for this run.";
-                fixHint = "Call submit_plan, then immediately write the minimal runnable candidate.";
+                fixHint = "Call submit_plan, inspect the available PoC/EXP evidence, then write the minimal runnable candidate.";
                 break;
             case GENERATE_MINIMAL:
                 gap = "minimal_candidate_missing";
                 expected = "A minimal runnable candidate: core vuln-demo files plus poc/exploit.sh.";
                 actual = "The workspace does not yet contain a compile-ready candidate.";
-                fixHint = "Write pom.xml, key config/class files, and the first PoC batch in one write_files call.";
+                fixHint = "Inspect relevant PoC/EXP files as needed; new inspected content counts as progress. "
+                        + "Once the entry point, payload, and prerequisites are understood, write pom.xml, "
+                        + "key config/class files, and the first PoC batch in one write_files call.";
                 break;
             case COMPILE_FIX:
                 gap = "compile_failed";
@@ -161,18 +163,17 @@ class AgentPhaseEngine {
         }
     }
 
-    void updateProgressGuard(AgentContext ctx, boolean wroteFiles) {
-        if (wroteFiles) {
-            ctx.noProgressTurns = 0;
-            ctx.lastProgressSignature = progressSignature(ctx);
-            return;
-        }
+    void initializeProgressGuard(AgentContext ctx) {
+        ctx.noProgressTurns = 0;
+        ctx.lastProgressSignature = progressSignature(ctx);
+    }
 
+    void updateProgressGuard(AgentContext ctx) {
         String signature = progressSignature(ctx);
         if (signature.equals(ctx.lastProgressSignature)) {
             ctx.noProgressTurns++;
         } else {
-            ctx.noProgressTurns = 1;
+            ctx.noProgressTurns = 0;
             ctx.lastProgressSignature = signature;
         }
 
@@ -183,7 +184,7 @@ class AgentPhaseEngine {
                     + " consecutive no-progress turns. Phase=" + ctx.phase
                     + ", validation=" + validation
                     + (gap == null || gap.isEmpty() ? "" : ", gap=" + gap)
-                    + ". The agent inspected or revalidated without changing files.";
+                    + ". The agent produced no new file content, inspected evidence, or phase/validation state.";
         }
     }
 
@@ -287,7 +288,9 @@ class AgentPhaseEngine {
     private String progressSignature(AgentContext ctx) {
         String validation = ctx.lastValidation == null ? "none" : ctx.lastValidation.summary();
         String gap = ctx.lastDirective == null ? "" : ctx.lastDirective.gap;
-        return String.valueOf(ctx.phase) + "|" + validation + "|" + gap + "|review=" + ctx.reviewRevisions;
+        return String.valueOf(ctx.phase) + "|plan=" + (ctx.executionPlan != null)
+                + "|" + validation + "|" + gap + "|review=" + ctx.reviewRevisions
+                + "|files=" + ctx.artifactRevisions + "|evidence=" + ctx.inspectedContent.size();
     }
 
     private List<String> allowedActions(AgentPhase phase) {

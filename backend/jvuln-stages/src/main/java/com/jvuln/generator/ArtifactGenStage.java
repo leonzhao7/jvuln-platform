@@ -113,137 +113,21 @@ public class ArtifactGenStage implements Stage {
     @Override
     public StageResult execute(PipelineContext ctx) throws Exception {
         ctx.reportProgress("Starting agent-based artifact generation");
-
-        Object rawIntelligence = ctx.getCompletedStages().get(1).getData();
-        String intelligence = dataExtractor.trimIntelligence(rawIntelligence);
-        String referenceAnalysis = dataExtractor.extractReferenceAnalysis(rawIntelligence);
-        log.info("Stage 4 intelligence (first 500 chars): {}", intelligence.substring(0, Math.min(500, intelligence.length())));
-        String patchDiff = dataExtractor.extractDiff(ctx, ctx.getCompletedStages().get(2).getData(), 4000);
-        StageResult stage2 = ctx.getCompletedStages().get(2);
-        String vulnerabilityFacts = dataExtractor.extractVulnerabilityFacts(stage2 != null ? stage2.getData() : null);
-        String triggerChain = dataExtractor.extractTriggerChain(ctx.getCompletedStages().get(3).getData());
-        String rootCause = dataExtractor.extractRootCause(ctx.getCompletedStages().get(3).getData());
-        String artifact = dataExtractor.extractArtifact(rawIntelligence);
-        JavaProfile javaProfile = javaProfileResolver.resolveJavaProfile(ctx, rawIntelligence,
-                referenceAnalysis);
-        log.info("Selected Java profile: {} (Java {} / Spring Boot {})",
-                javaProfile.getName(), javaProfile.getJavaVersion(), javaProfile.getSpringBootVersion());
-        ctx.reportProgress("Using Java profile: " + javaProfile.getName());
-        VerificationPlan verificationPlan = buildVerificationPlan(ctx, intelligence, referenceAnalysis,
-                vulnerabilityFacts,
-                triggerChain, rootCause, patchDiff, artifact);
-
-        Object analysisData = ctx.getCompletedStages().get(3).getData();
-        TraceTarget traceTarget = dataExtractor.extractTraceTarget(rawIntelligence, analysisData);
-        if (traceTarget != null && traceTarget.isValid()) {
-            log.info("Trace target: {}:{}:{} ({} packages, {} methods of interest)",
-                    traceTarget.groupId, traceTarget.artifactId, traceTarget.version,
-                    traceTarget.packages.size(), traceTarget.methodsOfInterest.size());
-        } else {
-            log.warn("Could not resolve trace target from intelligence/analysis data");
-        }
+        Stage4Inputs inputs = prepareStageInputs(ctx);
 
         Path cvePath = ctx.getWorkspaceManager().getCvePath(ctx.getCveId());
         AgentContext agentCtx = new AgentContext(cvePath, ctx);
         agentCtx.setToolExecutor(toolExecutor);
-        agentCtx.verificationPlan = verificationPlan;
-        agentCtx.javaProfile = javaProfile;
-        agentCtx.traceTarget = traceTarget;
+        agentCtx.verificationPlan = inputs.verificationPlan;
+        agentCtx.javaProfile = inputs.javaProfile;
+        agentCtx.traceTarget = inputs.traceTarget;
         Path checkpointFile = cvePath.resolve("stages/4_checkpoint.json");
         Path memoryFile = cvePath.resolve("stages/4_memory.json");
 
         try {
-            skeletonWriter.writeMinimalSkeleton(cvePath.resolve("vuln-demo"), javaProfile);
-            agentCtx.discoverExistingFiles();
-
-            String systemTemplate = promptRegistry.getPrompt("current/artifact-agent-system");
-            String userTemplate = promptRegistry.getPrompt("current/artifact-agent-user");
-            Map<String, String> vars = new HashMap<>();
-            vars.put("cve_id", ctx.getCveId());
-            vars.put("intelligence", intelligence);
-            vars.put("reference_analysis", referenceAnalysis);
-            vars.put("vulnerability_facts", vulnerabilityFacts);
-            vars.put("trigger_chain", triggerChain);
-            vars.put("root_cause", rootCause);
-            vars.put("patch_diff", patchDiff);
-            vars.put("artifact", artifact);
-            vars.put("verification_plan", llmHelper.renderJson(verificationPlan.toMap()));
-            vars.put("java_version", javaProfile.getJavaVersion());
-            vars.put("spring_boot_version", javaProfile.getSpringBootVersion());
-            vars.put("syntax_constraints", javaProfile.getSyntaxConstraints() != null
-                    ? javaProfile.getSyntaxConstraints()
-                    : "Java " + javaProfile.getJavaVersion() + " syntax");
-            String taskPrompt = promptRegistry.render(systemTemplate, vars);
-            String baseUserPrompt = promptRegistry.render(userTemplate, vars);
-
-            AttemptMemory memory = memoryManager.loadAttemptMemory(memoryFile);
-            agentCtx.attemptMemory = memory;
-            memoryManager.restoreAgentContextFromMemory(agentCtx, memory);
-
-            int resumedTurns = 0;
-            if (Files.exists(checkpointFile)) {
-                try {
-                    JsonNode ckpt = mapper.readTree(checkpointFile.toFile());
-                    resumedTurns = ckpt.path("completedTurns").asInt(0);
-                    log.info("Found Stage 4 checkpoint from previous attempt at turn {}", resumedTurns);
-                    ctx.reportProgress("Loaded previous Stage 4 checkpoint from turn " + resumedTurns);
-                } catch (Exception e) {
-                    log.warn("Could not read checkpoint, starting fresh: {}", e.getMessage());
-                }
-                Files.deleteIfExists(checkpointFile);
-            }
-            agentCtx.turns = 0;
-            agentCtx.reviewRevisions = 0;
-            agentCtx.phase = phaseEngine.inferPhase(agentCtx);
-
-            // Build user prompt — append prior-attempt memory, but start a fresh turn budget.
-            String userPrompt;
-            if ((resumedTurns > 0 || memory.hasRecords()) && !agentCtx.existingFiles.isEmpty()) {
-                StringBuilder sb = new StringBuilder(baseUserPrompt);
-                sb.append("\n\n## RESUME CONTEXT\n");
-                sb.append("This is a fresh Stage 4 attempt.\n");
-                if (resumedTurns > 0) {
-                    sb.append("The previous attempt stopped after ").append(resumedTurns).append(" turns.\n");
-                }
-                sb.append("The following files already exist — inspect them with read_file before rewriting:\n");
-                for (String f : agentCtx.existingFiles) sb.append("- ").append(f).append("\n");
-                if (agentCtx.executionPlan != null) {
-                    sb.append("\n## EXECUTION PLAN\n");
-                    sb.append(llmHelper.renderJson(agentCtx.executionPlan.toMap())).append("\n");
-                }
-                if (memory.hasRecords()) {
-                    sb.append("\n## ATTEMPT MEMORY\n");
-                    sb.append(memoryManager.renderAttemptMemory(memory));
-                }
-                if (memory.sessionSummary != null && !memory.sessionSummary.trim().isEmpty()) {
-                    sb.append("\n\n## COMPACTED SESSION SUMMARY\n");
-                    sb.append(memory.sessionSummary.trim()).append("\n");
-                }
-                sb.append("\nDo not continue the old control flow blindly. Re-plan from the current files and latest validator gap.");
-                userPrompt = sb.toString();
-            } else {
-                userPrompt = baseUserPrompt;
-            }
-
-            String userHint = ctx.getUserHint();
-            if (userHint != null && !userHint.trim().isEmpty()) {
-                userPrompt = userPrompt
-                        + "\n\n## USER HINT\n"
-                        + "A human operator provided the following guidance for this attempt. "
-                        + "Treat it as high-priority direction:\n"
-                        + userHint.trim() + "\n";
-            }
-
-            // Agent loop
-            agentCtx.baseUserPrompt = userPrompt;
-            agentCtx.transcriptFile = cvePath.resolve("stages/4_transcript.jsonl");
-            agentCtx.contextSummaryFile = cvePath.resolve("stages/4_context_summary.md");
-            agentCtx.baselineSnapshot = contextBuilder.captureWorkspaceSnapshot(agentCtx);
-            agentCtx.previousSnapshot = new LinkedHashMap<>(agentCtx.baselineSnapshot);
-            contextBuilder.appendTranscript(agentCtx, "session_start", 0, contextBuilder.buildSessionStartEvent(agentCtx, resumedTurns));
-
-            List<LlmRequest.Message> messages = new ArrayList<>();
-            messages.add(LlmRequest.Message.user(userPrompt));
+            AgentSession session = initializeAgentSession(ctx, inputs, agentCtx,
+                    cvePath, checkpointFile, memoryFile);
+            List<LlmRequest.Message> messages = initializeMessages(session.userPrompt);
             int emptyResponses = 0;
 
             for (int turn = 0; turn < MAX_AGENT_TURNS; turn++) {
@@ -251,7 +135,7 @@ public class ArtifactGenStage implements Stage {
                     log.info("Stage 4 cancelled by user at turn {}", turn + 1);
                     agentCtx.turns = turn + 1;
                     saveCheckpoint(cvePath, agentCtx, "用户中止");
-                    memoryManager.persistAttemptMemory(memoryFile, agentCtx, "paused", "用户中止");
+                    memoryManager.persistAttemptMemory(session.memoryFile, agentCtx, "paused", "用户中止");
                     Map<String, Object> output = agentCtx.buildOutput();
                     output.put("status", "paused");
                     output.put("pauseReason", "用户中止");
@@ -289,7 +173,7 @@ public class ArtifactGenStage implements Stage {
                     log.info("Agent LLM request: turn={} phase={} tools={} messages={}",
                             turn + 1, agentCtx.phase, toolDefNames(tools), messages.size());
                     response = llmHelper.chatWithRetry(ctx,
-                            LlmRequest.agent(LlmPromptStage.ARTIFACT_GENERATION, taskPrompt, messages, tools), 3);
+                            LlmRequest.agent(LlmPromptStage.ARTIFACT_GENERATION, session.taskPrompt, messages, tools), 3);
                     log.info("Agent LLM response: turn={} phase={} durationMs={} finishReason={} text='{}' toolUses={}",
                             turn + 1, agentCtx.phase, System.currentTimeMillis() - llmStart,
                             response.getFinishReason(), contextBuilder.responsePreview(response), toolUseNames(response.getToolUses()));
@@ -304,7 +188,7 @@ public class ArtifactGenStage implements Stage {
                         log.warn("Agent paused at turn {} due to LLM error: {}", turn + 1, errMsg);
                         agentCtx.turns = turn + 1;
                         saveCheckpoint(cvePath, agentCtx, errMsg);
-                        memoryManager.persistAttemptMemory(memoryFile, agentCtx, "paused", errMsg);
+                        memoryManager.persistAttemptMemory(session.memoryFile, agentCtx, "paused", errMsg);
                         Map<String, Object> output = agentCtx.buildOutput();
                         output.put("status", "paused");
                         output.put("pauseReason", errMsg);
@@ -324,8 +208,14 @@ public class ArtifactGenStage implements Stage {
                 if (!response.hasToolUse()) {
                     log.info("Agent returned no tool calls: text='{}'", contextBuilder.responsePreview(response));
                     agentCtx.turns = turn + 1;
+                    phaseEngine.updateProgressGuard(agentCtx);
+                    if (agentCtx.abortReason != null) {
+                        ctx.reportProgress(agentCtx.abortReason);
+                        break;
+                    }
                     emptyResponses++;
-                    if (emptyResponses >= MAX_EMPTY_AGENT_RESPONSES) {
+                    if (emptyResponses >= MAX_EMPTY_AGENT_RESPONSES
+                            && agentCtx.phase != AgentPhase.PLAN && agentCtx.phase != AgentPhase.GENERATE_MINIMAL) {
                         ValidationResult forcedValidation = validationEngine.validateArtifacts(agentCtx, "full");
                         agentCtx.lastValidation = forcedValidation;
                         agentCtx.lastDirective = phaseEngine.buildPhaseDirective(agentCtx, forcedValidation);
@@ -376,8 +266,9 @@ public class ArtifactGenStage implements Stage {
 
                     if ("finish".equals(block.getToolName())) {
                         VerificationReview review = reviewEngine.reviewGeneratedArtifacts(ctx, agentCtx, block.getToolInput(),
-                                intelligence, referenceAnalysis, vulnerabilityFacts, triggerChain, rootCause,
-                                patchDiff, artifact);
+                                inputs.intelligence, inputs.referenceAnalysis, inputs.pocExpFindings,
+                                inputs.vulnerabilityFacts, inputs.triggerChain, inputs.rootCause,
+                                inputs.patchDiff, inputs.artifact);
                         agentCtx.verificationReview = review;
 
                         boolean canRetry = review.requiresRevision()
@@ -442,7 +333,7 @@ public class ArtifactGenStage implements Stage {
                 }
 
                 if (!finished) {
-                    phaseEngine.updateProgressGuard(agentCtx, wroteVulnDemo || wrotePoc);
+                    phaseEngine.updateProgressGuard(agentCtx);
                     if (agentCtx.abortReason != null) {
                         log.warn("Agent stopped by progress guard at turn {}: {}", turn + 1, agentCtx.abortReason);
                         ctx.reportProgress(agentCtx.abortReason);
@@ -454,44 +345,193 @@ public class ArtifactGenStage implements Stage {
                 contextBuilder.compactMessagesIfNeeded(messages, agentCtx, "after_turn_" + (turn + 1));
             }
 
-            if (agentCtx.summary == null) {
-                agentCtx.lastValidation = validationEngine.validateArtifacts(agentCtx, "full");
-                agentCtx.verificationReview = reviewEngine.reviewGeneratedArtifacts(ctx, agentCtx, null,
-                        intelligence, referenceAnalysis, vulnerabilityFacts, triggerChain, rootCause,
-                        patchDiff, artifact);
-                ObjectNode forcedSummary = mapper.createObjectNode();
-                forcedSummary.put("vuln_demo_status",
-                        agentCtx.lastValidation != null && agentCtx.lastValidation.startupOk ? "startup_ok"
-                                : (agentCtx.lastValidation != null && agentCtx.lastValidation.compileOk ? "compile_ok" : "compile_failed"));
-                forcedSummary.put("poc_status", agentCtx.verificationReview == null ? "unverified" : agentCtx.verificationReview.pocStatus);
-                forcedSummary.put("verification_evidence",
-                        agentCtx.lastValidation == null ? "" : agentCtx.lastValidation.summary());
-                forcedSummary.put("remaining_gap",
-                        agentCtx.verificationReview == null ? "Agent did not call finish()." : agentCtx.verificationReview.reason);
-                forcedSummary.put("notes", agentCtx.abortReason == null
-                        ? "Summary synthesized by backend validator because agent did not call finish()."
-                        : agentCtx.abortReason);
-                agentCtx.summary = reviewEngine.mergeSummaryWithReview(forcedSummary, agentCtx.verificationReview);
-            }
-
-            // Build output
-            Map<String, Object> output = agentCtx.buildOutput();
-            String failureReason = agentCtx.abortReason != null ? agentCtx.abortReason : phaseEngine.determineFailureReason(output);
-            if (failureReason != null) {
-                output.put("failureReason", failureReason);
-            }
-            memoryManager.persistAttemptMemory(memoryFile, agentCtx, failureReason == null ? "completed" : "failed",
-                    failureReason == null ? "" : failureReason);
-            ctx.getWorkspaceManager().writeStageData(ctx.getCveId(), 4, output);
-            ctx.reportProgress("Agent completed in " + agentCtx.turns + " turns");
-            if (failureReason != null) {
-                return StageResult.failure(4, name(), failureReason);
-            }
-            return StageResult.success(4, name(), output);
-
+            return completeAgentRun(ctx, agentCtx, session.memoryFile, inputs);
         } finally {
             agentCtx.cleanup();
         }
+    }
+
+    private Stage4Inputs prepareStageInputs(PipelineContext ctx) throws Exception {
+        Object rawIntelligence = ctx.getCompletedStages().get(1).getData();
+        String intelligence = dataExtractor.trimIntelligence(rawIntelligence);
+        String referenceAnalysis = dataExtractor.extractReferenceAnalysis(rawIntelligence);
+        String pocExpFindings = dataExtractor.extractPocExpFindings(rawIntelligence);
+        log.info("Stage 4 intelligence (first 500 chars): {}",
+                intelligence.substring(0, Math.min(500, intelligence.length())));
+        String patchDiff = dataExtractor.extractDiff(ctx, ctx.getCompletedStages().get(2).getData(), 4000);
+        StageResult stage2 = ctx.getCompletedStages().get(2);
+        String vulnerabilityFacts = dataExtractor.extractVulnerabilityFacts(
+                stage2 == null ? null : stage2.getData());
+        Object analysisData = ctx.getCompletedStages().get(3).getData();
+        String triggerChain = dataExtractor.extractTriggerChain(analysisData);
+        String rootCause = dataExtractor.extractRootCause(analysisData);
+        String artifact = dataExtractor.extractArtifact(rawIntelligence);
+        JavaProfile javaProfile = javaProfileResolver.resolveJavaProfile(ctx, rawIntelligence,
+                referenceAnalysis);
+        log.info("Selected Java profile: {} (Java {} / Spring Boot {})",
+                javaProfile.getName(), javaProfile.getJavaVersion(), javaProfile.getSpringBootVersion());
+        ctx.reportProgress("Using Java profile: " + javaProfile.getName());
+        VerificationPlan plan = buildVerificationPlan(ctx, intelligence, referenceAnalysis,
+                pocExpFindings, vulnerabilityFacts, triggerChain, rootCause, patchDiff, artifact);
+        TraceTarget traceTarget = dataExtractor.extractTraceTarget(rawIntelligence, analysisData);
+        if (traceTarget != null && traceTarget.isValid()) {
+            log.info("Trace target: {}:{}:{} ({} packages, {} methods of interest)",
+                    traceTarget.groupId, traceTarget.artifactId, traceTarget.version,
+                    traceTarget.packages.size(), traceTarget.methodsOfInterest.size());
+        } else {
+            log.warn("Could not resolve trace target from intelligence/analysis data");
+        }
+        return new Stage4Inputs(intelligence, referenceAnalysis, pocExpFindings, patchDiff,
+                vulnerabilityFacts, triggerChain, rootCause, artifact, javaProfile, plan, traceTarget);
+    }
+
+    private AgentSession initializeAgentSession(PipelineContext ctx, Stage4Inputs inputs,
+                                                AgentContext agentCtx, Path cvePath,
+                                                Path checkpointFile, Path memoryFile) throws Exception {
+        skeletonWriter.writeMinimalSkeleton(cvePath.resolve("vuln-demo"), inputs.javaProfile);
+        agentCtx.discoverExistingFiles();
+        Map<String, String> vars = buildPromptVariables(ctx, inputs);
+        String taskPrompt = promptRegistry.render(
+                promptRegistry.getPrompt("current/artifact-agent-system"), vars);
+        String baseUserPrompt = promptRegistry.render(
+                promptRegistry.getPrompt("current/artifact-agent-user"), vars);
+        AttemptMemory memory = memoryManager.loadAttemptMemory(memoryFile);
+        agentCtx.attemptMemory = memory;
+        memoryManager.restoreAgentContextFromMemory(agentCtx, memory);
+        int resumedTurns = loadCheckpoint(ctx, agentCtx, checkpointFile);
+        agentCtx.phase = phaseEngine.inferPhase(agentCtx);
+        agentCtx.lastDirective = phaseEngine.buildPhaseDirective(agentCtx, agentCtx.lastValidation);
+        String userPrompt = buildAttemptUserPrompt(ctx, agentCtx, baseUserPrompt, memory, resumedTurns);
+        agentCtx.baseUserPrompt = userPrompt;
+        agentCtx.transcriptFile = cvePath.resolve("stages/4_transcript.jsonl");
+        agentCtx.contextSummaryFile = cvePath.resolve("stages/4_context_summary.md");
+        agentCtx.baselineSnapshot = contextBuilder.captureWorkspaceSnapshot(agentCtx);
+        agentCtx.previousSnapshot = new LinkedHashMap<>(agentCtx.baselineSnapshot);
+        phaseEngine.initializeProgressGuard(agentCtx);
+        contextBuilder.appendTranscript(agentCtx, "session_start", 0,
+                contextBuilder.buildSessionStartEvent(agentCtx, resumedTurns));
+        return new AgentSession(taskPrompt, userPrompt, memoryFile);
+    }
+
+    private Map<String, String> buildPromptVariables(PipelineContext ctx, Stage4Inputs inputs) {
+        Map<String, String> vars = new HashMap<>();
+        vars.put("cve_id", ctx.getCveId());
+        vars.put("intelligence", inputs.intelligence);
+        vars.put("reference_analysis", inputs.referenceAnalysis);
+        vars.put("poc_exp_findings", inputs.pocExpFindings);
+        vars.put("vulnerability_facts", inputs.vulnerabilityFacts);
+        vars.put("trigger_chain", inputs.triggerChain);
+        vars.put("root_cause", inputs.rootCause);
+        vars.put("patch_diff", inputs.patchDiff);
+        vars.put("artifact", inputs.artifact);
+        vars.put("verification_plan", llmHelper.renderJson(inputs.verificationPlan.toMap()));
+        vars.put("java_version", inputs.javaProfile.getJavaVersion());
+        vars.put("spring_boot_version", inputs.javaProfile.getSpringBootVersion());
+        vars.put("syntax_constraints", inputs.javaProfile.getSyntaxConstraints() != null
+                ? inputs.javaProfile.getSyntaxConstraints()
+                : "Java " + inputs.javaProfile.getJavaVersion() + " syntax");
+        return vars;
+    }
+
+    private int loadCheckpoint(PipelineContext ctx, AgentContext agentCtx, Path checkpointFile)
+            throws Exception {
+        int resumedTurns = 0;
+        if (Files.exists(checkpointFile)) {
+            try {
+                JsonNode checkpoint = mapper.readTree(checkpointFile.toFile());
+                resumedTurns = checkpoint.path("completedTurns").asInt(0);
+                log.info("Found Stage 4 checkpoint from previous attempt at turn {}", resumedTurns);
+                ctx.reportProgress("Loaded previous Stage 4 checkpoint from turn " + resumedTurns);
+            } catch (Exception e) {
+                log.warn("Could not read checkpoint, starting fresh: {}", e.getMessage());
+            }
+            Files.deleteIfExists(checkpointFile);
+        }
+        agentCtx.turns = 0;
+        agentCtx.reviewRevisions = 0;
+        return resumedTurns;
+    }
+
+    private String buildAttemptUserPrompt(PipelineContext ctx, AgentContext agentCtx,
+                                         String baseUserPrompt, AttemptMemory memory,
+                                         int resumedTurns) {
+        StringBuilder prompt = new StringBuilder(baseUserPrompt);
+        if ((resumedTurns > 0 || memory.hasRecords()) && !agentCtx.existingFiles.isEmpty()) {
+            prompt.append("\n\n## RESUME CONTEXT\n");
+            prompt.append("This is a fresh Stage 4 attempt.\n");
+            if (resumedTurns > 0) {
+                prompt.append("The previous attempt stopped after ").append(resumedTurns).append(" turns.\n");
+            }
+            prompt.append("The following files already exist — inspect them with read_file before rewriting:\n");
+            for (String file : agentCtx.existingFiles) prompt.append("- ").append(file).append("\n");
+            if (agentCtx.executionPlan != null) {
+                prompt.append("\n## EXECUTION PLAN\n")
+                        .append(llmHelper.renderJson(agentCtx.executionPlan.toMap())).append("\n");
+            }
+            if (memory.hasRecords()) {
+                prompt.append("\n## ATTEMPT MEMORY\n").append(memoryManager.renderAttemptMemory(memory));
+            }
+            if (memory.sessionSummary != null && !memory.sessionSummary.trim().isEmpty()) {
+                prompt.append("\n\n## COMPACTED SESSION SUMMARY\n")
+                        .append(memory.sessionSummary.trim()).append("\n");
+            }
+            prompt.append("\nDo not continue the old control flow blindly. Re-plan from the current files and latest validator gap.");
+        }
+        String userHint = ctx.getUserHint();
+        if (userHint != null && !userHint.trim().isEmpty()) {
+            prompt.append("\n\n## USER HINT\n")
+                    .append("A human operator provided the following guidance for this attempt. ")
+                    .append("Treat it as high-priority direction:\n")
+                    .append(userHint.trim()).append("\n");
+        }
+        return prompt.toString();
+    }
+
+    private List<LlmRequest.Message> initializeMessages(String userPrompt) {
+        List<LlmRequest.Message> messages = new ArrayList<>();
+        messages.add(LlmRequest.Message.user(userPrompt));
+        return messages;
+    }
+
+    private StageResult completeAgentRun(PipelineContext ctx, AgentContext agentCtx,
+                                         Path memoryFile, Stage4Inputs inputs) throws Exception {
+        if (agentCtx.summary == null) {
+            agentCtx.lastValidation = validationEngine.validateArtifacts(agentCtx, "full");
+            agentCtx.verificationReview = reviewEngine.reviewGeneratedArtifacts(ctx, agentCtx, null,
+                    inputs.intelligence, inputs.referenceAnalysis, inputs.pocExpFindings,
+                    inputs.vulnerabilityFacts, inputs.triggerChain, inputs.rootCause,
+                    inputs.patchDiff, inputs.artifact);
+            agentCtx.summary = buildForcedSummary(agentCtx);
+        }
+        Map<String, Object> output = agentCtx.buildOutput();
+        String failureReason = agentCtx.abortReason != null
+                ? agentCtx.abortReason : phaseEngine.determineFailureReason(output);
+        if (failureReason != null) output.put("failureReason", failureReason);
+        memoryManager.persistAttemptMemory(memoryFile, agentCtx,
+                failureReason == null ? "completed" : "failed",
+                failureReason == null ? "" : failureReason);
+        ctx.getWorkspaceManager().writeStageData(ctx.getCveId(), 4, output);
+        ctx.reportProgress("Agent completed in " + agentCtx.turns + " turns");
+        return failureReason == null ? StageResult.success(4, name(), output)
+                : StageResult.failure(4, name(), failureReason);
+    }
+
+    private JsonNode buildForcedSummary(AgentContext agentCtx) {
+        ObjectNode summary = mapper.createObjectNode();
+        summary.put("vuln_demo_status",
+                agentCtx.lastValidation != null && agentCtx.lastValidation.startupOk ? "startup_ok"
+                        : (agentCtx.lastValidation != null && agentCtx.lastValidation.compileOk
+                        ? "compile_ok" : "compile_failed"));
+        summary.put("poc_status", agentCtx.verificationReview == null
+                ? "unverified" : agentCtx.verificationReview.pocStatus);
+        summary.put("verification_evidence", agentCtx.lastValidation == null
+                ? "" : agentCtx.lastValidation.summary());
+        summary.put("remaining_gap", agentCtx.verificationReview == null
+                ? "Agent did not call finish." : agentCtx.verificationReview.reason);
+        summary.put("notes", agentCtx.abortReason == null
+                ? "Summary synthesized by backend validator because agent did not call finish."
+                : agentCtx.abortReason);
+        return reviewEngine.mergeSummaryWithReview(summary, agentCtx.verificationReview);
     }
 
     // ==================== Checkpoint ====================
@@ -590,7 +630,8 @@ public class ArtifactGenStage implements Stage {
 
 
     private VerificationPlan buildVerificationPlan(PipelineContext ctx, String intelligence,
-                                                   String referenceAnalysis, String vulnerabilityFacts,
+                                                   String referenceAnalysis, String pocExpFindings,
+                                                   String vulnerabilityFacts,
                                                    String triggerChain,
                                                    String rootCause, String patchDiff, String artifact) {
         try {
@@ -599,6 +640,7 @@ public class ArtifactGenStage implements Stage {
             Map<String, String> vars = new HashMap<>();
             vars.put("intelligence", intelligence);
             vars.put("reference_analysis", referenceAnalysis);
+            vars.put("poc_exp_findings", pocExpFindings);
             vars.put("vulnerability_facts", vulnerabilityFacts);
             vars.put("trigger_chain", triggerChain);
             vars.put("root_cause", rootCause);
@@ -611,6 +653,49 @@ public class ArtifactGenStage implements Stage {
         } catch (Exception e) {
             log.warn("Verification plan generation failed, using fallback: {}", e.getMessage());
             return VerificationPlan.fallback(artifact, triggerChain, rootCause);
+        }
+    }
+
+    private static final class Stage4Inputs {
+        private final String intelligence;
+        private final String referenceAnalysis;
+        private final String pocExpFindings;
+        private final String patchDiff;
+        private final String vulnerabilityFacts;
+        private final String triggerChain;
+        private final String rootCause;
+        private final String artifact;
+        private final JavaProfile javaProfile;
+        private final VerificationPlan verificationPlan;
+        private final TraceTarget traceTarget;
+
+        private Stage4Inputs(String intelligence, String referenceAnalysis, String pocExpFindings,
+                             String patchDiff, String vulnerabilityFacts, String triggerChain,
+                             String rootCause, String artifact, JavaProfile javaProfile,
+                             VerificationPlan verificationPlan, TraceTarget traceTarget) {
+            this.intelligence = intelligence;
+            this.referenceAnalysis = referenceAnalysis;
+            this.pocExpFindings = pocExpFindings;
+            this.patchDiff = patchDiff;
+            this.vulnerabilityFacts = vulnerabilityFacts;
+            this.triggerChain = triggerChain;
+            this.rootCause = rootCause;
+            this.artifact = artifact;
+            this.javaProfile = javaProfile;
+            this.verificationPlan = verificationPlan;
+            this.traceTarget = traceTarget;
+        }
+    }
+
+    private static final class AgentSession {
+        private final String taskPrompt;
+        private final String userPrompt;
+        private final Path memoryFile;
+
+        private AgentSession(String taskPrompt, String userPrompt, Path memoryFile) {
+            this.taskPrompt = taskPrompt;
+            this.userPrompt = userPrompt;
+            this.memoryFile = memoryFile;
         }
     }
 

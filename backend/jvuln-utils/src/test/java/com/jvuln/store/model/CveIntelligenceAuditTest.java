@@ -84,6 +84,25 @@ class CveIntelligenceAuditTest {
     }
 
     @Test
+    void pocExpFindingsRoundTripWithStageOneIntelligence() throws Exception {
+        PocExpFinding finding = new PocExpFinding("CVE PoC", "https://example.org/poc",
+                "TAVILY_POC", "search excerpt", "search excerpt", "EXTRACTED",
+                "references/poc-exp/abc.md", "", "", "", "# Exploit steps", "");
+        CveIntelligence original = legacyIntelligence("description")
+                .withPocExpFindings(Collections.singletonList(finding));
+
+        CveIntelligence restored = mapper.readValue(
+                mapper.writeValueAsString(original), CveIntelligence.class);
+
+        assertEquals(1, restored.getPocExpFindings().size());
+        assertEquals("EXTRACTED", restored.getPocExpFindings().get(0).getStatus());
+        assertEquals("references/poc-exp/abc.md",
+                restored.getPocExpFindings().get(0).getContentPath());
+        assertEquals("# Exploit steps",
+                restored.getPocExpFindings().get(0).getExtractedContent());
+    }
+
+    @Test
     void failedAdjudicationHasNoVerdictOrFinalDescription() {
         DescriptionAdjudication failed = DescriptionAdjudication.failed("invalid response");
 
@@ -92,6 +111,20 @@ class CveIntelligenceAuditTest {
         assertEquals("", failed.getFinalDescription());
         assertEquals("invalid response", failed.getErrorMessage());
         assertFalse(failed.isResolved());
+    }
+
+    @Test
+    void searchFailureSurvivesSerializationWithNoPocFindings() throws Exception {
+        CveIntelligence original = legacyIntelligence("description")
+                .withPocExpSearchResult(PocExpSearchResult.failed(4, "ReadTimeoutException"));
+
+        CveIntelligence restored = mapper.readValue(
+                mapper.writeValueAsString(original), CveIntelligence.class);
+
+        assertTrue(restored.getPocExpFindings().isEmpty());
+        assertEquals("FAILED", restored.getPocExpSearchStatus().getStatus());
+        assertEquals(4, restored.getPocExpSearchStatus().getAttempts());
+        assertEquals("ReadTimeoutException", restored.getPocExpSearchStatus().getErrorMessage());
     }
 
     private CveIntelligence legacyIntelligence(String description) {

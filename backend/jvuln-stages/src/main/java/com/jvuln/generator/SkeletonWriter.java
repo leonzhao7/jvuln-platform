@@ -1,6 +1,7 @@
 package com.jvuln.generator;
 
 import com.jvuln.store.entity.JavaProfile;
+import com.jvuln.util.JavaProfileUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -38,7 +39,7 @@ class SkeletonWriter {
                 + "    <version>0.0.1-SNAPSHOT</version>\n"
                 + "    <packaging>jar</packaging>\n"
                 + "    <properties>\n"
-                + "        <java.version>" + profile.getMavenJavaVersion() + "</java.version>\n"
+                + "        <java.version>" + JavaProfileUtils.resolveMavenJavaVersion(profile) + "</java.version>\n"
                 + "        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>\n"
                 + "    </properties>\n"
                 + "    <dependencies>\n"
@@ -57,6 +58,9 @@ class SkeletonWriter {
                 + "    </build>\n"
                 + "</project>\n";
         writeSkeletonFile(vulnDemoPath.resolve("pom.xml"), pom, false, false);
+        if (JavaProfileUtils.fillEmptyMavenJavaVersion(vulnDemoPath.resolve("pom.xml"), profile)) {
+            log.info("Repaired empty java.version in existing baseline POM");
+        }
 
         String app = "// FOR AUTHORIZED SECURITY EDUCATION ONLY\n"
                 + "package com.jvuln.demo;\n\n"

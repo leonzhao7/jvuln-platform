@@ -1,5 +1,12 @@
 Build a vulnerability reproduction environment for the following CVE.
 
+## Stage 1 PoC/EXP Findings — Primary Reproduction References
+{{poc_exp_findings}}
+
+After submitting the required plan and before writing files, inspect the available PoC/EXP material above. For extracted web pages, use the provided `contentPath` when the embedded content is truncated. For GitHub projects, read `manifestPath` first, then the relevant README, PoC/EXP, Docker, configuration, and setup files under `repositoryPath`. Base the generated lab's entry point, payload shape, prerequisites, and expected impact on concrete PoC/EXP evidence whenever available. Reconcile it with the target CVE and code facts; state any conflict explicitly instead of silently ignoring the PoC/EXP.
+
+PoC/EXP inspection has no fixed number of turns. New successfully inspected content counts as progress; inspect as many relevant files as needed within the total turn budget. Avoid repeating unchanged reads or failed requests. Once the entry point, payload, and prerequisites are understood, generate the minimal runnable candidate.
+
 ## CVE Intelligence
 {{intelligence}}
 
@@ -35,5 +42,5 @@ Build a vulnerability reproduction environment for the following CVE.
 - `vuln-demo/src/main/resources/application.properties` — baseline config; update only for the CVE-specific vulnerable path
 
 ## Instructions
-First call `submit_plan` with a concise execution plan. Then generate the smallest runnable candidate that can prove the vulnerable path. Batch related edits with `write_files`. Focus on getting `vuln-demo` + `poc` to actually run and verify. After each broad file batch, expect backend auto-validation and respond with the smallest repair that closes the reported gap. Use `validate_artifacts` for targeted rechecks when needed. Only call `finish` when you have either satisfied the plan or can clearly explain the remaining gap with concrete evidence.
+First call `submit_plan` with a concise execution plan. Then inspect the available PoC/EXP material and generate the smallest runnable candidate that can prove the vulnerable path. Batch related edits with `write_files`. Focus on getting `vuln-demo` + `poc` to actually run and verify. After each broad file batch, expect backend auto-validation and respond with the smallest repair that closes the reported gap. Use `validate_artifacts` for targeted rechecks when needed. Only call `finish` when you have either satisfied the plan or can clearly explain the remaining gap with concrete evidence.
 When inspecting existing source or config files, use `read_file`. When inspecting logs, build output, or runtime traces, use `read_log`.

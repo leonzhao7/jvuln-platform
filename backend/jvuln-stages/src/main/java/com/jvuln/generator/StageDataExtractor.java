@@ -53,6 +53,12 @@ class StageDataExtractor {
         return analysis.isMissingNode() ? "{}" : mapper.writeValueAsString(analysis);
     }
 
+    String extractPocExpFindings(Object data) throws Exception {
+        if (data == null) return "[]";
+        JsonNode findings = mapper.valueToTree(data).path("pocExpFindings");
+        return findings.isArray() ? mapper.writeValueAsString(findings) : "[]";
+    }
+
     String extractDiff(PipelineContext ctx, Object data, int cap) throws Exception {
         JsonNode root = mapper.valueToTree(data);
         JsonNode rawDiff = root.path("rawDiff");

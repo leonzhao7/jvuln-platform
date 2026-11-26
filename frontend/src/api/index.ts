@@ -32,6 +32,25 @@ export interface TaskDetail {
   stages: StageRecord[]
 }
 
+export interface PocExpFinding {
+  title: string
+  url: string
+  source: string
+  summary: string
+  searchExcerpt: string
+  status: string
+  errorMessage: string
+  contentPath: string
+  repositoryPath: string
+  manifestPath: string
+}
+
+export interface PocExpSearchStatus {
+  status: 'COMPLETED' | 'FAILED' | 'NOT_CONFIGURED'
+  attempts: number
+  errorMessage: string
+}
+
 export const api = {
   listTasks: () => http.get<CveTask[]>('/analysis').then(r => r.data),
 
@@ -111,6 +130,12 @@ export const api = {
   updateProxySettings: (s: ProxySettings) => http.put<ProxySettings>('/config/proxy', s).then(r => r.data),
   testProxy: (s: ProxySettings) =>
     http.post<{ ok: boolean; message?: string; error?: string }>('/config/proxy/test', s).then(r => r.data),
+
+  // PoC/EXP service credentials
+  getPocExpCredentials: () =>
+    http.get<PocExpCredentialStatus>('/config/poc-exp-credentials').then(r => r.data),
+  updatePocExpCredentials: (credentials: PocExpCredentialUpdate) =>
+    http.put<PocExpCredentialStatus>('/config/poc-exp-credentials', credentials).then(r => r.data),
 }
 
 export interface LlmConfig {
@@ -144,6 +169,20 @@ export interface ProxySettings {
   urlConnectTimeout: number
   urlReadTimeout: number
   llmTimeout: number
+}
+
+export interface PocExpCredentialStatus {
+  tavilyConfigured: boolean
+  tavilySource: 'database' | 'environment' | 'missing'
+  mineruConfigured: boolean
+  mineruSource: 'database' | 'environment' | 'missing'
+}
+
+export interface PocExpCredentialUpdate {
+  tavilyApiKey: string
+  mineruApiToken: string
+  clearTavily: boolean
+  clearMineru: boolean
 }
 
 export interface TranscriptEvent {

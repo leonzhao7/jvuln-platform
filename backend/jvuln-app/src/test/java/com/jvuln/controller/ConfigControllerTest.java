@@ -8,12 +8,17 @@ import com.jvuln.llm.impl.LlmConfigProvider;
 import com.jvuln.llm.impl.OpenAiCompatClient;
 import com.jvuln.store.JavaProfileRepository;
 import com.jvuln.store.LlmConfigRepository;
+import com.jvuln.store.PocExpCredentialsRepository;
+import com.jvuln.store.PocExpCredentialsService;
 import com.jvuln.store.ProxySettingsService;
 import com.jvuln.store.entity.LlmConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.Map;
 import java.util.Optional;
@@ -21,6 +26,10 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class ConfigControllerTest {
 
@@ -29,11 +38,13 @@ class ConfigControllerTest {
     private final PromptRegistry prompts = mock(PromptRegistry.class);
     private final OpenAiCompatClient client = mock(OpenAiCompatClient.class);
     private final ProxySettingsService proxySettings = mock(ProxySettingsService.class);
+    private final PocExpCredentialsService pocExpCredentials = mock(PocExpCredentialsService.class);
     private ConfigController controller;
 
     @BeforeEach
     void setUp() {
-        controller = new ConfigController(repository, javaProfiles, prompts, client, proxySettings);
+        controller = new ConfigController(repository, javaProfiles, prompts, client,
+                proxySettings, pocExpCredentials);
     }
 
     @Test
@@ -91,6 +102,34 @@ class ConfigControllerTest {
         assertEquals(Boolean.FALSE, response.getBody().get("ok"));
         assertTrue(response.getBody().get("error").toString().contains("endpoint"));
         verify(client, never()).chat(any(LlmConfigProvider.ActiveConfig.class), any(LlmRequest.class));
+    }
+
+    @Test
+    void credentialsEndpointBindsUpdateAndOnlyReturnsStatus() throws Exception {
+        PocExpCredentialsRepository credentialsRepository = mock(PocExpCredentialsRepository.class);
+        when(credentialsRepository.findById(1L)).thenReturn(Optional.empty());
+        PocExpCredentialsService service = new PocExpCredentialsService(credentialsRepository, "", "");
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new ConfigController(
+                repository, javaProfiles, prompts, client, proxySettings, service)).build();
+
+        mvc.perform(get("/api/config/poc-exp-credentials"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tavilyConfigured").value(false))
+                .andExpect(jsonPath("$.tavilyApiKey").doesNotExist());
+        mvc.perform(put("/api/config/poc-exp-credentials")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"tavilyApiKey\":\"tavily-secret\",\"mineruApiToken\":\"mineru-secret\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tavilySource").value("database"))
+                .andExpect(jsonPath("$.mineruConfigured").value(true))
+                .andExpect(jsonPath("$.tavilyApiKey").doesNotExist())
+                .andExpect(jsonPath("$.mineruApiToken").doesNotExist());
+
+        ArgumentCaptor<com.jvuln.store.entity.PocExpCredentials> saved =
+                ArgumentCaptor.forClass(com.jvuln.store.entity.PocExpCredentials.class);
+        verify(credentialsRepository).save(saved.capture());
+        assertEquals("tavily-secret", saved.getValue().getTavilyApiKey());
+        assertEquals("mineru-secret", saved.getValue().getMineruApiToken());
     }
 
     private LlmConfig config(String endpoint) {

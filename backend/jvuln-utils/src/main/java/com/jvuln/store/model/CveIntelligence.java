@@ -30,6 +30,8 @@ public class CveIntelligence {
     private final List<EvidenceResult> evidenceResults;
     private final DescriptionAdjudication descriptionAdjudication;
     private final ReferenceAnalysis referenceAnalysis;
+    private final List<PocExpFinding> pocExpFindings;
+    private final PocExpSearchResult.SearchStatus pocExpSearchStatus;
 
     public CveIntelligence(String cveId, String description, CvssScore cvss, String cweId,
                            MavenCoordinate artifact, VersionRange affectedVersions,
@@ -62,7 +64,9 @@ public class CveIntelligence {
             @JsonProperty("sourceResults") List<SourceResult> sourceResults,
             @JsonProperty("evidenceResults") List<EvidenceResult> evidenceResults,
             @JsonProperty("descriptionAdjudication") DescriptionAdjudication adjudication,
-            @JsonProperty("referenceAnalysis") ReferenceAnalysis referenceAnalysis) {
+            @JsonProperty("referenceAnalysis") ReferenceAnalysis referenceAnalysis,
+            @JsonProperty("pocExpFindings") List<PocExpFinding> pocExpFindings,
+            @JsonProperty("pocExpSearchStatus") PocExpSearchResult.SearchStatus pocExpSearchStatus) {
         this.cveId = text(cveId);
         this.description = text(description);
         this.cvss = cvss;
@@ -82,6 +86,36 @@ public class CveIntelligence {
                 ? DescriptionAdjudication.notRun("") : adjudication;
         this.referenceAnalysis = referenceAnalysis == null
                 ? ReferenceAnalysis.empty() : referenceAnalysis;
+        this.pocExpFindings = immutableList(pocExpFindings);
+        this.pocExpSearchStatus = pocExpSearchStatus;
+    }
+
+    /** Compatibility constructor for callers that predate PoC/EXP search status. */
+    public CveIntelligence(String cveId, String description, CvssScore cvss, String cweId,
+                           MavenCoordinate artifact, VersionRange affectedVersions,
+                           String fixedVersion, String sourceRepo, List<String> fixCommits,
+                           List<String> fixedVersions, List<Article> articles,
+                           List<ReferenceFinding> referenceFindings, Instant collectedAt,
+                           List<SourceResult> sourceResults, List<EvidenceResult> evidenceResults,
+                           DescriptionAdjudication adjudication, ReferenceAnalysis referenceAnalysis,
+                           List<PocExpFinding> pocExpFindings) {
+        this(cveId, description, cvss, cweId, artifact, affectedVersions, fixedVersion,
+                sourceRepo, fixCommits, fixedVersions, articles, referenceFindings, collectedAt,
+                sourceResults, evidenceResults, adjudication, referenceAnalysis, pocExpFindings, null);
+    }
+
+    /** Compatibility constructor for callers that predate PoC/EXP collection. */
+    public CveIntelligence(String cveId, String description, CvssScore cvss, String cweId,
+                           MavenCoordinate artifact, VersionRange affectedVersions,
+                           String fixedVersion, String sourceRepo, List<String> fixCommits,
+                           List<String> fixedVersions, List<Article> articles,
+                           List<ReferenceFinding> referenceFindings, Instant collectedAt,
+                           List<SourceResult> sourceResults, List<EvidenceResult> evidenceResults,
+                           DescriptionAdjudication adjudication, ReferenceAnalysis referenceAnalysis) {
+        this(cveId, description, cvss, cweId, artifact, affectedVersions, fixedVersion,
+                sourceRepo, fixCommits, fixedVersions, articles, referenceFindings, collectedAt,
+                sourceResults, evidenceResults, adjudication, referenceAnalysis,
+                Collections.<PocExpFinding>emptyList());
     }
 
     /** Compatibility constructor for callers that predate reference analysis. */
@@ -115,6 +149,22 @@ public class CveIntelligence {
     public List<EvidenceResult> getEvidenceResults() { return evidenceResults; }
     public DescriptionAdjudication getDescriptionAdjudication() { return descriptionAdjudication; }
     public ReferenceAnalysis getReferenceAnalysis() { return referenceAnalysis; }
+    public List<PocExpFinding> getPocExpFindings() { return pocExpFindings; }
+    public PocExpSearchResult.SearchStatus getPocExpSearchStatus() { return pocExpSearchStatus; }
+
+    public CveIntelligence withPocExpFindings(List<PocExpFinding> findings) {
+        return new CveIntelligence(cveId, description, cvss, cweId, artifact, affectedVersions,
+                fixedVersion, sourceRepo, fixCommits, fixedVersions, articles, referenceFindings,
+                collectedAt, sourceResults, evidenceResults, descriptionAdjudication,
+                referenceAnalysis, findings, pocExpSearchStatus);
+    }
+
+    public CveIntelligence withPocExpSearchResult(PocExpSearchResult result) {
+        return new CveIntelligence(cveId, description, cvss, cweId, artifact, affectedVersions,
+                fixedVersion, sourceRepo, fixCommits, fixedVersions, articles, referenceFindings,
+                collectedAt, sourceResults, evidenceResults, descriptionAdjudication,
+                referenceAnalysis, result.getFindings(), result.getSearchStatus());
+    }
 
     /** Code-level clues extracted from non-advisory, non-generic references. */
     public static class ReferenceAnalysis {

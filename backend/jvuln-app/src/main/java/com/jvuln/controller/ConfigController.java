@@ -8,6 +8,7 @@ import com.jvuln.llm.impl.LlmConfigProvider;
 import com.jvuln.llm.impl.OpenAiCompatClient;
 import com.jvuln.store.JavaProfileRepository;
 import com.jvuln.store.LlmConfigRepository;
+import com.jvuln.store.PocExpCredentialsService;
 import com.jvuln.store.ProxySettingsService;
 import com.jvuln.store.entity.JavaProfile;
 import com.jvuln.store.entity.LlmConfig;
@@ -35,15 +36,18 @@ public class ConfigController {
     private final PromptRegistry promptRegistry;
     private final OpenAiCompatClient llmClient;
     private final ProxySettingsService proxySettingsService;
+    private final PocExpCredentialsService pocExpCredentialsService;
 
     public ConfigController(LlmConfigRepository repo, JavaProfileRepository javaProfileRepo,
                             PromptRegistry promptRegistry, OpenAiCompatClient llmClient,
-                            ProxySettingsService proxySettingsService) {
+                            ProxySettingsService proxySettingsService,
+                            PocExpCredentialsService pocExpCredentialsService) {
         this.repo = repo;
         this.javaProfileRepo = javaProfileRepo;
         this.promptRegistry = promptRegistry;
         this.llmClient = llmClient;
         this.proxySettingsService = proxySettingsService;
+        this.pocExpCredentialsService = pocExpCredentialsService;
     }
 
     @GetMapping("/llm")
@@ -256,6 +260,21 @@ public class ConfigController {
         if (!allowed) {
             throw new SecurityException("Java Home 路径不在允许的目录范围内");
         }
+    }
+
+    // ==================== PoC/EXP Credentials ====================
+
+    @GetMapping("/poc-exp-credentials")
+    public ResponseEntity<PocExpCredentialsService.Status> getPocExpCredentials() {
+        return ResponseEntity.ok(pocExpCredentialsService.getStatus());
+    }
+
+    @PutMapping("/poc-exp-credentials")
+    public ResponseEntity<PocExpCredentialsService.Status> updatePocExpCredentials(
+            @Valid @RequestBody PocExpCredentialsRequest request) {
+        return ResponseEntity.ok(pocExpCredentialsService.update(
+                request.getTavilyApiKey(), request.isClearTavily(),
+                request.getMineruApiToken(), request.isClearMineru()));
     }
 
     // ==================== Proxy Settings ====================

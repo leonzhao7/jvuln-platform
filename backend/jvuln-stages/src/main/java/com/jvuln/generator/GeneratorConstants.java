@@ -22,7 +22,7 @@ public final class GeneratorConstants {
     /** 最大空响应次数 */
     public static final int MAX_EMPTY_AGENT_RESPONSES = 2;
 
-    /** 无进展最大轮次数 */
+    /** 连续没有新文件内容、检查证据或阶段/验证状态变化的最大轮次数 */
     public static final int MAX_NO_PROGRESS_TURNS = 3;
 
     // ==================== 端口和网络 ====================

@@ -13,6 +13,8 @@ import com.jvuln.store.WorkspaceManager;
 import com.jvuln.store.model.CveIntelligence;
 import com.jvuln.store.model.DescriptionAdjudication;
 import com.jvuln.store.model.EvidenceResult;
+import com.jvuln.store.model.PocExpFinding;
+import com.jvuln.store.model.PocExpSearchResult;
 import com.jvuln.store.model.SourceData;
 import com.jvuln.store.model.SourceResult;
 import org.junit.jupiter.api.Test;
@@ -78,6 +80,53 @@ class IntelligenceStageTest {
     }
 
     @Test
+    void persistsTavilyPocExpFindingsWithStageOneIntelligence() throws Exception {
+        PocExpFinding finding = new PocExpFinding("Exploit", "https://example.org/poc",
+                "TAVILY_POC", "payload summary", "payload summary", "EXTRACTED",
+                "references/poc-exp/exploit.md", "", "", "");
+        PocExpCollector pocCollector = new PocExpCollector(null, null, null) {
+            @Override
+            PocExpSearchResult collect(String cveId, Path cveRoot,
+                                        java.util.function.Consumer<String> progress) {
+                return PocExpSearchResult.completed(Collections.singletonList(finding), 2);
+            }
+        };
+        Fixture fixture = fixture(sourceResults(), pocCollector);
+
+        StageResult result = fixture.stage.execute(fixture.context);
+        CveIntelligence persisted = fixture.workspace.readStageData(CVE, 1, CveIntelligence.class);
+
+        assertTrue(result.isSuccess());
+        assertEquals(1, persisted.getPocExpFindings().size());
+        assertEquals("https://example.org/poc", persisted.getPocExpFindings().get(0).getUrl());
+        assertEquals("references/poc-exp/exploit.md",
+                persisted.getPocExpFindings().get(0).getContentPath());
+        assertEquals("COMPLETED", persisted.getPocExpSearchStatus().getStatus());
+        assertEquals(2, persisted.getPocExpSearchStatus().getAttempts());
+    }
+
+    @Test
+    void persistsTavilySearchFailureWhileOtherIntelligenceSourcesComplete() throws Exception {
+        PocExpCollector pocCollector = new PocExpCollector(null, null, null) {
+            @Override
+            PocExpSearchResult collect(String cveId, Path cveRoot,
+                                        java.util.function.Consumer<String> progress) {
+                return PocExpSearchResult.failed(4, "ReadTimeoutException");
+            }
+        };
+        Fixture fixture = fixture(sourceResults(), pocCollector);
+
+        StageResult result = fixture.stage.execute(fixture.context);
+        CveIntelligence persisted = fixture.workspace.readStageData(CVE, 1, CveIntelligence.class);
+
+        assertTrue(result.isSuccess());
+        assertTrue(persisted.getPocExpFindings().isEmpty());
+        assertEquals("FAILED", persisted.getPocExpSearchStatus().getStatus());
+        assertEquals(4, persisted.getPocExpSearchStatus().getAttempts());
+        assertEquals("ReadTimeoutException", persisted.getPocExpSearchStatus().getErrorMessage());
+    }
+
+    @Test
     void classificationFailurePersistsRuleClassifiedReferencesAndNotRunAdjudication() throws Exception {
         Fixture fixture = fixture(sourceResults());
         CveIntelligence.Article partial = classifiedArticle("patch");
@@ -122,6 +171,10 @@ class IntelligenceStageTest {
     }
 
     private Fixture fixture(List<SourceResult> results) throws Exception {
+        return fixture(results, null);
+    }
+
+    private Fixture fixture(List<SourceResult> results, PocExpCollector pocExpCollector) throws Exception {
         ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule());
         WorkspaceManager workspace = new WorkspaceManager(tempDir.toString(), mapper);
         workspace.initCveWorkspace(CVE);
@@ -133,7 +186,8 @@ class IntelligenceStageTest {
         IntelligenceStage stage = new IntelligenceStage(
                 namedSources(), sourceCollector, classifier, evidenceCollector,
                 new IntelligenceAssembler(),
-                new PatchCommitInferer(noOpLlm(), new PromptRegistry(), ""));
+                new PatchCommitInferer(noOpLlm(), new PromptRegistry(), ""),
+                null, pocExpCollector);
         return new Fixture(stage, context, workspace, classifier, evidenceCollector);
     }
 

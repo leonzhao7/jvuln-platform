@@ -58,6 +58,12 @@ jvuln:
     scope: ${PROXY_SCOPE:all}
   github:
     token: ${GITHUB_TOKEN:}
+  tavily:
+    api-key: ${TAVILY_API_KEY:}
+  mineru:
+    api-token: ${MINERU_API_TOKEN:}
+  poc-exp:
+    github-max-archive-bytes: ${POC_EXP_GITHUB_MAX_ARCHIVE_BYTES:134217728}
 
 logging:
   level:

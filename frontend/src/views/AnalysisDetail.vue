@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, type TaskDetail } from '../api'
+import { api, type TaskDetail, type PocExpSearchStatus } from '../api'
 import { ElMessage } from 'element-plus'
 import DiffViewer from '../components/DiffViewer.vue'
+import PocExpFindings from '../components/PocExpFindings.vue'
 import { useI18n } from '../i18n'
 import { cweName } from '../cwe'
 import { marked, Renderer } from 'marked'
@@ -58,6 +59,29 @@ interface StageGroup {
   hasError: boolean
 }
 const sseMessages = ref<TerminalEntry[]>([])
+const pocExpSearchStatus = computed<PocExpSearchStatus | null>(() => {
+  const saved = stageData.value[1]?.pocExpSearchStatus
+
+  // Older Stage 1 files only kept search failures in the pipeline log.
+  const prefix = 'Tavily PoC/EXP search failed: '
+  let failure: PocExpSearchStatus | null = null
+  let attempts = 0
+  for (const entry of sseMessages.value) {
+    if (entry.stageNum !== 1) continue
+    if (entry.type === 'stage_start') {
+      failure = null
+      attempts = 0
+    }
+    if (entry.message === 'Tavily PoC/EXP search started') attempts = 1
+    const retry = entry.message.match(/^Tavily PoC\/EXP search retry (\d+)\/\d+$/)
+    if (retry) attempts = Number(retry[1]) + 1
+    if (entry.message.startsWith(prefix)) {
+      failure = { status: 'FAILED', attempts, errorMessage: entry.message.slice(prefix.length) }
+    }
+  }
+  const collecting = detail.value?.stages.some(stage => stage.stageNum === 1 && stage.status === 'RUNNING')
+  return collecting ? failure : saved ?? failure
+})
 const terminalVisible = ref(false)
 const collapsedStages = ref(new Set<number>())
 let evtSource: EventSource | null = null
@@ -674,8 +698,11 @@ const highlightFile = (path: string, code: string): string => {
             </div>
 
             <!-- References by Category -->
+            <PocExpFindings v-if="Array.isArray(stageData[1].pocExpFindings) || pocExpSearchStatus"
+              :findings="stageData[1].pocExpFindings ?? []" :search-status="pocExpSearchStatus" />
+
             <div v-if="stageData[1].articles?.length" style="margin-top:20px">
-              <div class="jv-section-label">{{ t('analysis.references') }}</div>
+              <div class="jv-section-label">{{ t('analysis.advisoryReferences') }}</div>
 
               <!-- Advisory -->
               <div v-if="articlesByCategory(stageData[1].articles, 'advisory').length" class="jv-ref-category">
@@ -749,6 +776,7 @@ const highlightFile = (path: string, code: string): string => {
             </div>
 
           </div>
+          <PocExpFindings v-else-if="pocExpSearchStatus" :findings="[]" :search-status="pocExpSearchStatus" />
           <el-empty v-else :description="t('analysis.intelligenceUnavailable')" />
         </div>
 

@@ -1,5 +1,8 @@
 Build CVE-specific verification criteria for Stage 4.
 
+## Stage 1 PoC/EXP Findings — Primary Behavior References
+{{poc_exp_findings}}
+
 ## CVE Intelligence
 {{intelligence}}
 

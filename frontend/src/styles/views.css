@@ -1191,6 +1191,9 @@
 .jv-field-grid.is-2 { grid-template-columns: 1fr 1fr; }
 .jv-proxy-form { max-width: 860px; }
 .jv-proxy-actions { display: flex; gap: 12px; margin-top: 8px; }
+.jv-credential-description { max-width: 860px; margin: 0 0 20px; color: var(--ink-2); font-size: 13px; line-height: 1.6; }
+.jv-credential-label { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
+.jv-credential-clear { margin-top: 8px; }
 .jv-dialog-actions { display: flex; gap: 12px; justify-content: flex-end; }
 .el-table .active-row td.el-table__cell {
   background: var(--tint-low-bg) !important;

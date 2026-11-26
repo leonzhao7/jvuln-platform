@@ -126,6 +126,23 @@ class StageDataExtractorTraceTargetTest {
     }
 
     @Test
+    void extractsStageOnePocExpFindingsForStageFourPrompts() throws Exception {
+        Map<String, Object> finding = new HashMap<>();
+        finding.put("url", "https://example.org/poc");
+        finding.put("contentPath", "references/poc-exp/poc.md");
+        finding.put("extractedContent", "payload and expected response");
+        Map<String, Object> intelligence = new HashMap<>();
+        intelligence.put("pocExpFindings", java.util.Collections.singletonList(finding));
+
+        JsonNode result = mapper.readTree(extractor.extractPocExpFindings(intelligence));
+
+        assertEquals("https://example.org/poc", result.path(0).path("url").asText());
+        assertEquals("references/poc-exp/poc.md", result.path(0).path("contentPath").asText());
+        assertEquals("payload and expected response",
+                result.path(0).path("extractedContent").asText());
+    }
+
+    @Test
     void deriveClassNameHandlesBackslashOnlyPath() {
         assertEquals("com.example.Foo",
                 extractor.deriveClassName("module\\src\\main\\java\\com\\example\\Foo.java"));

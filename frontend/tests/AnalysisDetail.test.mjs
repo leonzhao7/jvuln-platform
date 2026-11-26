@@ -20,6 +20,63 @@ const taskDetail = status => ({
   stages: [{ stageNum: 4, status, errorMsg: status === 'FAILED' ? 'Agent cancelled by user' : null }],
 })
 
+test('shows a legacy Tavily failure from Stage 1 log entries and clears it for a new run', t => {
+  const f = fixture(t)
+  f.state.stageData.value[1] = { pocExpFindings: [] }
+  f.state.sseMessages.value = [f.state.formatSseEntry('progress', 1,
+    'Tavily PoC/EXP search failed: ReadTimeoutException')]
+
+  assert.equal(f.state.pocExpSearchStatus.value.status, 'FAILED')
+  assert.equal(f.state.pocExpSearchStatus.value.errorMessage, 'ReadTimeoutException')
+  assert.equal(f.state.pocExpSearchStatus.value.attempts, 0)
+
+  f.state.sseMessages.value.push(f.state.formatSseEntry('stage_start', 1, 'Intelligence Collection'))
+  assert.equal(f.state.pocExpSearchStatus.value, null)
+})
+
+test('uses the persisted search status instead of an older log failure', t => {
+  const f = fixture(t)
+  f.state.stageData.value[1] = {
+    pocExpFindings: [], pocExpSearchStatus: { status: 'COMPLETED', attempts: 2, errorMessage: '' },
+  }
+  f.state.sseMessages.value = [f.state.formatSseEntry('progress', 1,
+    'Tavily PoC/EXP search failed: old failure')]
+
+  assert.equal(f.state.pocExpSearchStatus.value.status, 'COMPLETED')
+  assert.equal(f.state.pocExpSearchStatus.value.attempts, 2)
+})
+
+test('shows the current search failure and attempt count while rerunning Stage 1', t => {
+  const f = fixture(t)
+  f.state.detail.value = { task: { status: 'RUNNING', currentStage: 1 },
+    stages: [{ stageNum: 1, status: 'RUNNING' }] }
+  f.state.stageData.value[1] = {
+    pocExpFindings: [], pocExpSearchStatus: { status: 'COMPLETED', attempts: 1, errorMessage: '' },
+  }
+  f.state.sseMessages.value = [
+    f.state.formatSseEntry('stage_start', 1, 'Intelligence Collection'),
+    f.state.formatSseEntry('progress', 1, 'Tavily PoC/EXP search started'),
+    f.state.formatSseEntry('progress', 1, 'Tavily PoC/EXP search retry 3/3'),
+    f.state.formatSseEntry('progress', 1, 'Tavily PoC/EXP search failed: ReadTimeoutException'),
+  ]
+
+  assert.equal(f.state.pocExpSearchStatus.value.status, 'FAILED')
+  assert.equal(f.state.pocExpSearchStatus.value.attempts, 4)
+  assert.equal(f.state.pocExpSearchStatus.value.errorMessage, 'ReadTimeoutException')
+})
+
+test('clears a saved search failure when Stage 1 starts a new search', t => {
+  const f = fixture(t)
+  f.state.detail.value = { task: { status: 'RUNNING', currentStage: 1 },
+    stages: [{ stageNum: 1, status: 'RUNNING' }] }
+  f.state.stageData.value[1] = {
+    pocExpFindings: [], pocExpSearchStatus: { status: 'FAILED', attempts: 4, errorMessage: 'old failure' },
+  }
+  f.state.sseMessages.value = [f.state.formatSseEntry('stage_start', 1, 'Intelligence Collection')]
+
+  assert.equal(f.state.pocExpSearchStatus.value, null)
+})
+
 function fixture(t) {
   let serverStatus = 'RUNNING'
   let nextTimerId = 0
@@ -71,6 +128,7 @@ function fixture(t) {
       error: message => alerts.push(message), success() {}, warning() {},
     } },
     '../components/DiffViewer.vue': {},
+    '../components/PocExpFindings.vue': {},
     '../i18n': { useI18n: () => ({ t: key => key, array: () => ['Intel', 'Patch', 'Reason', 'Artifacts', 'Report'], locale: vue.ref('zh-CN') }) },
     '../cwe': { cweName() {} },
     marked: { marked: { parse: text => text }, Renderer: class {} },

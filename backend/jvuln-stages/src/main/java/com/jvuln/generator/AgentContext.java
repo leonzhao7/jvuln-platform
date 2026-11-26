@@ -3,6 +3,7 @@ package com.jvuln.generator;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.jvuln.pipeline.model.PipelineContext;
 import com.jvuln.store.entity.JavaProfile;
+import com.jvuln.util.ContentObservations;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -12,6 +13,7 @@ class AgentContext {
     final Path cvePath;
     final PipelineContext pipeCtx;
     final Set<String> writtenFiles = new LinkedHashSet<>();
+    final ContentObservations inspectedContent = new ContentObservations();
     final List<String> existingFiles = new ArrayList<>();
     final List<ToolRun> buildHistory = new ArrayList<>();
     final List<ToolRun> startupHistory = new ArrayList<>();
@@ -38,6 +40,7 @@ class AgentContext {
     int turns;
     int reviewRevisions;
     int noProgressTurns;
+    int artifactRevisions;
     int compactionCount;
     String lastProgressSignature = "";
     String abortReason;
