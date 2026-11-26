@@ -23,7 +23,7 @@ jvuln-platform/
 
 **Storage strategy:** H2 stores task/config indexes and status. Analysis data is stored as JSON and files under `backend/workspace/CVE-xxx/`.
 
-**Long context:** the independent [`jvuln-optchat`](backend/jvuln-optchat/README.md) module archives complete LLM exchanges per CVE and automatically adds a bounded historical view before requests. Its background summary tree supports restart recovery, tool/image archival, original-text search and expansion. It is enabled by default; set `OPTCHAT_ENABLED=false` to disable it.
+**Long context:** the independent [`jvuln-optchat`](backend/jvuln-optchat/README.md) module archives complete LLM exchanges per CVE and automatically adds a bounded historical view before requests. Its background summary tree supports restart recovery, tool/image archival, original-text search and expansion. It is disabled by default; set `OPTCHAT_ENABLED=true` to enable it.
 
 ## Requirements
 

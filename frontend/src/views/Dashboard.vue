@@ -117,7 +117,7 @@ const filteredTasks = computed(() => {
     result = result.filter(task => getSeverity(task.cvssScore) === selectedSeverity.value)
   }
 
-  return result
+  return [...result].sort((a, b) => b.cveId.localeCompare(a.cveId, undefined, { numeric: true }))
 })
 
 const highlightParts = (text: string): Array<{ text: string; highlighted: boolean }> => {

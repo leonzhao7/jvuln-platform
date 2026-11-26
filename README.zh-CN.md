@@ -23,7 +23,7 @@ jvuln-platform/
 
 **存储策略**：H2 存储任务、配置和状态索引；分析数据以 JSON 和文件形式存储在 `backend/workspace/CVE-xxx/`。
 
-**长上下文**：独立的 [`jvuln-optchat`](backend/jvuln-optchat/README.md) 模块按 CVE 保存完整 LLM 请求/响应，并在请求前自动注入有长度预算的历史视图。后台摘要树支持重启恢复、工具和图片归档、原文搜索和展开。默认启用，可用 `OPTCHAT_ENABLED=false` 关闭。
+**长上下文**：独立的 [`jvuln-optchat`](backend/jvuln-optchat/README.md) 模块按 CVE 保存完整 LLM 请求/响应，并在请求前自动注入有长度预算的历史视图。后台摘要树支持重启恢复、工具和图片归档、原文搜索和展开。默认关闭，可用 `OPTCHAT_ENABLED=true` 启用。
 
 ## 环境要求
 

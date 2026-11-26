@@ -33,11 +33,11 @@ workspace/CVE-2026-1001/optchat/
 
 ## 配置
 
-默认启用，后端 `application.yml` 已包含配置：
+平台默认关闭，设置 `OPTCHAT_ENABLED=true` 可启用。后端 `application.yml` 已包含配置：
 
 | 配置 | 默认值 | 作用 |
 | --- | --- | --- |
-| `jvuln.optchat.enabled` / `OPTCHAT_ENABLED` | `true` | 关闭后不注册任何上下文钩子，也不创建上下文目录 |
+| `jvuln.optchat.enabled` / `OPTCHAT_ENABLED` | `false` | 关闭后不注册任何上下文钩子，也不创建上下文目录 |
 | `jvuln.optchat.view-bytes` / `OPTCHAT_VIEW_BYTES` | `32768` | 每个请求新增历史提示词的总 UTF-8 字节预算，含说明和相关摘录 |
 | `jvuln.optchat.node-bytes` | `512` | 每个摘要的字节预算 |
 | `jvuln.optchat.source-bytes` | `100000` | 单次压缩发送的原始片段预算；完整原文仍在日志中 |
