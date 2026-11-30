@@ -13,6 +13,8 @@ import com.jvuln.store.ProxySettingsService;
 import com.jvuln.store.entity.JavaProfile;
 import com.jvuln.store.entity.LlmConfig;
 import com.jvuln.store.entity.ProxySettings;
+import com.jvuln.util.DbProxyConfigProvider;
+import com.jvuln.util.DbProxyConfigProvider.Scope;
 import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
@@ -285,32 +287,34 @@ public class ConfigController {
     }
 
     @PutMapping("/proxy")
-    public ResponseEntity<ProxySettings> updateProxySettings(@Valid @RequestBody ProxySettings incoming) {
+    public ResponseEntity<?> updateProxySettings(@Valid @RequestBody ProxySettings incoming) {
+        try {
+            hasProxy(incoming);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Collections.singletonMap("error", e.getMessage()));
+        }
         ProxySettings updated = proxySettingsService.updateSettings(incoming);
         return ResponseEntity.ok(updated);
     }
 
     @PostMapping("/proxy/test")
-    public ResponseEntity<Map<String, Object>> testProxy() {
+    public ResponseEntity<Map<String, Object>> testProxy(@Valid @RequestBody(required = false) ProxySettings incoming) {
         Map<String, Object> result = new HashMap<>();
         try {
-            ProxySettings settings = proxySettingsService.getSettings();
-            if ("NONE".equals(settings.getProxyType())) {
-                throw new IllegalStateException("代理未启用");
-            }
-            if (settings.getProxyHost() == null || settings.getProxyHost().trim().isEmpty()) {
-                throw new IllegalStateException("代理主机未配置");
-            }
-            if (settings.getProxyPort() == null || settings.getProxyPort() <= 0) {
-                throw new IllegalStateException("代理端口未配置");
-            }
-
+            ProxySettings settings = incoming == null ? proxySettingsService.getSettings() : incoming;
+            if (!hasProxy(settings)) throw new IllegalStateException("代理未启用");
             result.put("ok", true);
             result.put("message", "代理配置有效");
-        } catch (Exception e) {
+        } catch (IllegalArgumentException | IllegalStateException e) {
             result.put("ok", false);
             result.put("error", e.getMessage());
         }
         return ResponseEntity.ok(result);
+    }
+
+    private static boolean hasProxy(ProxySettings settings) {
+        boolean url = DbProxyConfigProvider.resolveProxy(settings, Scope.URL).isEnabled();
+        boolean llm = DbProxyConfigProvider.resolveProxy(settings, Scope.LLM).isEnabled();
+        return url || llm;
     }
 }

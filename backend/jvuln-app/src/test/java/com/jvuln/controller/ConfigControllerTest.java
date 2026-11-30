@@ -28,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -131,6 +132,27 @@ class ConfigControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.httpMaxRetries").value(0))
                 .andExpect(jsonPath("$.llmMaxRetries").value(2));
+    }
+
+    @Test
+    void validatesAndSavesAnIndependentLlmProxy() throws Exception {
+        when(proxySettings.updateSettings(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).build();
+        String config = "{\"proxyType\":\"NONE\",\"llmProxyType\":\"HTTP\",\"llmProxyHost\":\"127.0.0.1\","
+                + "\"llmProxyPort\":8081,\"llmConnectTimeout\":9000,\"llmTimeout\":120000}";
+
+        mvc.perform(post("/api/config/proxy/test").contentType(MediaType.APPLICATION_JSON).content(config))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ok").value(true));
+        verify(proxySettings, never()).updateSettings(any());
+        mvc.perform(put("/api/config/proxy").contentType(MediaType.APPLICATION_JSON)
+                        .content(config.replace("8081", "65536")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").exists());
+        mvc.perform(put("/api/config/proxy").contentType(MediaType.APPLICATION_JSON).content(config))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.llmProxyPort").value(8081))
+                .andExpect(jsonPath("$.llmConnectTimeout").value(9000));
     }
 
     @Test
