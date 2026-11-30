@@ -2,6 +2,7 @@ package com.jvuln.util;
 
 import org.springframework.web.reactive.function.client.ExchangeFilterFunction;
 import reactor.core.publisher.Mono;
+import reactor.util.context.Context;
 
 import java.net.URI;
 import java.util.function.Consumer;
@@ -11,6 +12,8 @@ public final class RequestLogContext {
 
     private static final InheritableThreadLocal<Consumer<String>> LISTENER =
             new InheritableThreadLocal<>();
+    private static final Object CONTEXT_KEY = new Object();
+    private static final Consumer<String> NO_LISTENER = message -> {};
 
     private RequestLogContext() {}
 
@@ -28,8 +31,8 @@ public final class RequestLogContext {
         return (request, next) -> {
             Consumer<String> listener = LISTENER.get();
             String message = webMessage(request.method().name(), request.url().toString());
-            return Mono.defer(() -> {
-                notifyListener(listener, message);
+            return Mono.deferContextual(context -> {
+                notifyListener(context.getOrDefault(CONTEXT_KEY, listener), message);
                 return next.exchange(request);
             });
         };
@@ -39,11 +42,16 @@ public final class RequestLogContext {
         return (request, next) -> {
             Consumer<String> listener = LISTENER.get();
             String message = llmMessage(model, endpoint);
-            return Mono.defer(() -> {
-                notifyListener(listener, message);
+            return Mono.deferContextual(context -> {
+                notifyListener(context.getOrDefault(CONTEXT_KEY, listener), message);
                 return next.exchange(request);
             });
         };
+    }
+
+    public static Context capture() {
+        Consumer<String> listener = LISTENER.get();
+        return Context.of(CONTEXT_KEY, listener == null ? NO_LISTENER : listener);
     }
 
     public static void logWebRequest(String method, String url) {

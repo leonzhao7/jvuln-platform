@@ -1,8 +1,13 @@
 package com.jvuln.util;
 
+import com.fasterxml.jackson.databind.JsonNode;
+
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 public final class ValueUtils {
 
@@ -30,11 +35,31 @@ public final class ValueUtils {
         return limit(message, maxLength);
     }
 
+    public static void rethrowIfInterrupted(Throwable error, String message) {
+        if (error instanceof InterruptedException) {
+            Thread.currentThread().interrupt();
+        }
+        if (Thread.currentThread().isInterrupted()) {
+            throw new IllegalStateException(message, error);
+        }
+    }
+
     public static <T> List<T> immutableList(List<T> values) {
         if (values == null || values.isEmpty()) {
             return Collections.emptyList();
         }
         return Collections.unmodifiableList(new ArrayList<T>(values));
+    }
+
+    public static Map<String, Object> jsonFields(JsonNode node) {
+        Map<String, Object> values = new LinkedHashMap<>();
+        if (node == null || !node.isObject()) return values;
+        Iterator<Map.Entry<String, JsonNode>> fields = node.fields();
+        while (fields.hasNext()) {
+            Map.Entry<String, JsonNode> field = fields.next();
+            values.put(field.getKey(), field.getValue());
+        }
+        return values;
     }
 
     private static void requireNonNegative(int value) {
