@@ -258,6 +258,7 @@ const zhCN = {
       validationCompileMessage: '编译输出',
       validationPocMessage: 'PoC 输出',
       pocTimeline: 'PoC 时间线',
+      pocTimelineMissing: '未记录到 PoC 执行步骤，请查看验证输出和缺失证据。',
       pocClient: '客户端',
       pocServer: '服务端',
       pocPhaseStartup: '服务启动',

@@ -126,9 +126,12 @@ const selectedStageRecord = computed(() =>
 const stage4Data = computed(() => stageData.value[4] ?? null)
 const stage4PocVerdict = computed(() => {
   const artifacts = stage4Data.value
-  if (artifacts?.validation?.pocVerified === true) return 'verified'
   const status = artifacts?.poc?.status ?? artifacts?.pocStatus
-  return status === 'unverified' || status === 'skipped' ? status : 'failed'
+  if (status === 'unverified' || status === 'skipped') return status
+  if (status === 'verified' && artifacts?.validation?.pocVerified === true &&
+      artifacts?.validation?.pocExecutionOk !== false &&
+      artifacts?.verification?.verdict === 'verified' && artifacts?.verification?.pocStatus === 'verified') return 'verified'
+  return 'unverified'
 })
 const stage4PocUnverifiedAfterStartup = computed(() =>
   stage4PocVerdict.value === 'unverified' &&
@@ -1130,6 +1133,10 @@ const highlightFile = (path: string, code: string): string => {
                     </div>
                   </div>
                 </div>
+              </div>
+              <div v-else class="jv-stage4-plan-card">
+                <div class="jv-stage4-card-label">{{ t('analysis.artifacts.pocTimeline') }}</div>
+                <div class="jv-stage4-card-text">{{ t('analysis.artifacts.pocTimelineMissing') }}</div>
               </div>
               <div v-if="stage4ValidationArtifacts.length" class="jv-stage4-validation-artifacts">
                 <div class="jv-stage4-card-label">{{ t('analysis.artifacts.validationEvidence') }}</div>

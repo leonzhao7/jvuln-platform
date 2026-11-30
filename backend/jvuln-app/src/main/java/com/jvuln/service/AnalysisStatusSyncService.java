@@ -42,6 +42,8 @@ public class AnalysisStatusSyncService {
                 maxCompleted = stageNum;
             } else if (diskStatus.status == StageRecord.StageStatus.FAILED) {
                 failed = true;
+                invalidateDownstreamRecords(cveId, stageNum);
+                break;
             }
         }
 
@@ -70,12 +72,22 @@ public class AnalysisStatusSyncService {
         });
     }
 
+    private void invalidateDownstreamRecords(String cveId, int failedStage) {
+        for (int stageNum = failedStage + 1; stageNum <= PipelineConstants.TOTAL_STAGES; stageNum++) {
+            stageRecordRepository.findByCveIdAndStageNum(cveId, stageNum).ifPresent(record -> {
+                record.setStatus(StageRecord.StageStatus.SKIPPED);
+                record.setErrorMsg("Prior result invalidated by upstream stage " + failedStage + " failure.");
+                stageRecordRepository.save(record);
+            });
+        }
+    }
+
     @SuppressWarnings("unchecked")
     private StageFileStatus inspectStageFileStatus(String cveId, int stageNum) {
         if (!workspaceManager.isStageComplete(cveId, stageNum)) {
             return StageFileStatus.missing();
         }
-        if (stageNum != PipelineConstants.STAGE_ARTIFACTS) {
+        if (stageNum != PipelineConstants.STAGE_ARTIFACTS && stageNum != PipelineConstants.TOTAL_STAGES) {
             return StageFileStatus.completed();
         }
         try {
@@ -86,6 +98,13 @@ public class AnalysisStatusSyncService {
             Map<String, Object> stage = (Map<String, Object>) data;
             String status = String.valueOf(stage.getOrDefault("status", ""));
             String failureReason = String.valueOf(stage.getOrDefault("failureReason", "")).trim();
+            if ("invalidated".equals(status)) {
+                return StageFileStatus.failed(failureReason.isEmpty() || "null".equals(failureReason)
+                        ? "Prior stage result was invalidated." : failureReason);
+            }
+            if (stageNum != PipelineConstants.STAGE_ARTIFACTS) {
+                return StageFileStatus.completed();
+            }
             if ("paused".equals(status)) {
                 String pauseReason = String.valueOf(stage.getOrDefault("pauseReason", "")).trim();
                 return StageFileStatus.failed("Agent paused"
@@ -106,7 +125,7 @@ public class AnalysisStatusSyncService {
             }
             return StageFileStatus.completed();
         } catch (IOException e) {
-            return StageFileStatus.failed("Could not read Stage 4 data: " + e.getMessage());
+            return StageFileStatus.failed("Could not read Stage " + stageNum + " data: " + e.getMessage());
         }
     }
 

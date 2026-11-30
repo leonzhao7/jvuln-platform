@@ -77,6 +77,37 @@ test('clears a saved search failure when Stage 1 starts a new search', t => {
   assert.equal(f.state.pocExpSearchStatus.value, null)
 })
 
+test('does not let a stale backend verified flag override a rejected PoC', t => {
+  const f = fixture(t)
+  f.state.stageData.value[4] = {
+    validation: { compileOk: true, startupOk: true, pocVerified: true, pocSteps: [] },
+    poc: { status: 'unverified' }, verification: { verdict: 'unverified', pocStatus: 'unverified' },
+  }
+  assert.equal(f.state.stage4PocVerdict.value, 'unverified')
+  assert.equal(f.state.stage4PocSteps.value.length, 0)
+  assert.equal(f.state.stage4PocUnverifiedAfterStartup.value, true)
+})
+
+test('only shows verified when final backend validation and independent review agree', t => {
+  const f = fixture(t)
+  const data = {
+    poc: { status: 'verified' },
+    validation: { pocVerified: true, pocExecutionOk: true },
+    verification: { verdict: 'verified', pocStatus: 'verified' },
+  }
+  f.state.stageData.value[4] = data
+  assert.equal(f.state.stage4PocVerdict.value, 'verified')
+  for (const invalid of [
+    { ...data, validation: { pocVerified: true, pocExecutionOk: false } },
+    { ...data, verification: { verdict: 'unverified', pocStatus: 'unverified' } },
+    { ...data, validation: { pocVerified: false, pocExecutionOk: true } },
+    { ...data, verification: undefined },
+  ]) {
+    f.state.stageData.value[4] = invalid
+    assert.equal(f.state.stage4PocVerdict.value, 'unverified')
+  }
+})
+
 function fixture(t) {
   let serverStatus = 'RUNNING'
   let nextTimerId = 0

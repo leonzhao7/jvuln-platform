@@ -258,6 +258,7 @@ const enUS = {
       validationCompileMessage: 'Compile Output',
       validationPocMessage: 'PoC Output',
       pocTimeline: 'PoC Timeline',
+      pocTimelineMissing: 'No PoC execution steps were recorded. Check the validation output and missing evidence.',
       pocClient: 'Client',
       pocServer: 'Server',
       pocPhaseStartup: 'Server Startup',
