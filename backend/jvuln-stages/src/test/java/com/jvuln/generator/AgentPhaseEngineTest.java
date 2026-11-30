@@ -158,6 +158,31 @@ class AgentPhaseEngineTest {
         assertNotNull(ctx.abortReason);
     }
 
+    @Test
+    void executionReadinessDoesNotLockRepairsBeforeIndependentReview() {
+        AgentContext ctx = newContext();
+        acceptPlan(ctx);
+        ValidationResult result = new ValidationResult("full");
+        result.compileOk = true;
+        result.startupOk = true;
+        result.recordPocExecution(0, "##JV-STEP side=server phase=startup label=Ready\nHTTP 200\n"
+                + "##JV-STEP side=client phase=request label=Payload\nPOST /probe run-42\n"
+                + "##JV-STEP side=server phase=response label=Response\nHTTP 200 run-42\n"
+                + "##JV-STEP side=server phase=verify label=Effect\nMarker contains run-42\n");
+        ctx.recordValidation(result);
+        ctx.phase = AgentPhase.FINISHED;
+        ctx.phase = engine.nextPhaseAfterValidation(ctx, result, 10);
+        assertEquals(AgentPhase.POC_FIX, ctx.phase);
+        assertTrue(engine.isToolAllowed(ctx.phase, "write_files"));
+        assertEquals("poc_review_pending", engine.buildPhaseDirective(ctx, result).gap);
+        assertTrue(engine.buildAutoValidationFeedback(ctx, result, "full").contains("not verified"));
+
+        ctx.recordReview(VerificationReview.fromJson(mapper.createObjectNode().put("verdict", "unverified")
+                .put("pocStatus", "unverified").put("reason", "Missing CVE-specific effect")));
+        assertEquals("poc_review_rejected", engine.buildPhaseDirective(ctx, result).gap);
+        assertTrue(engine.isToolAllowed(ctx.phase, "write_files"));
+    }
+
     private AgentContext newContext() {
         AgentContext ctx = new AgentContext(workspace, null);
         engine.initializeProgressGuard(ctx);

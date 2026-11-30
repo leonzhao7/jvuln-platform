@@ -4,16 +4,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jvuln.store.model.CveIntelligence;
 import com.jvuln.store.model.SourceData;
+import com.jvuln.llm.util.HttpUtil;
 import com.jvuln.util.RequestLogContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.client.reactive.ReactorClientHttpConnector;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
-import reactor.netty.http.client.HttpClient;
 
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -21,15 +19,17 @@ import java.util.List;
 public class OsvSource implements IntelSource {
 
     private static final Logger log = LoggerFactory.getLogger(OsvSource.class);
-    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(20);
-    private final WebClient webClient;
+    private final HttpUtil.Client webClient;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public OsvSource() {
-        HttpClient httpClient = HttpClient.create().responseTimeout(REQUEST_TIMEOUT);
-        this.webClient = WebClient.builder().baseUrl("https://api.osv.dev/v1")
-                .clientConnector(new ReactorClientHttpConnector(httpClient))
-                .filter(RequestLogContext.webRequestFilter()).build();
+        this(HttpUtil.defaults());
+    }
+
+    @Autowired
+    public OsvSource(HttpUtil http) {
+        this.webClient = http.client(builder -> builder.baseUrl("https://api.osv.dev/v1")
+                .filter(RequestLogContext.webRequestFilter()));
     }
 
     @Override
@@ -39,8 +39,8 @@ public class OsvSource implements IntelSource {
     public IntelFragment collect(String cveId) throws Exception {
         log.info("Fetching from OSV: {}", cveId);
         try {
-            String raw = webClient.get().uri("/vulns/" + cveId).retrieve()
-                    .bodyToMono(String.class).block(REQUEST_TIMEOUT.plusSeconds(5));
+            String raw = webClient.execute(client -> client.get().uri("/vulns/" + cveId).retrieve()
+                    .bodyToMono(String.class));
             return parsePayload(raw);
         } catch (WebClientResponseException.NotFound e) {
             return IntelFragment.notFound(name(), e.getResponseBodyAsString());

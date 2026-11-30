@@ -8,16 +8,13 @@ import com.jvuln.llm.LlmRequest;
 import com.jvuln.llm.LlmResponse;
 import com.jvuln.llm.PromptRegistry;
 import com.jvuln.patcher.strategy.LocateStrategy.PatchResult;
+import com.jvuln.llm.util.HttpUtil;
 import com.jvuln.util.RequestLogContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.client.WebClient;
-import reactor.netty.http.client.HttpClient;
 
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -40,30 +37,27 @@ public class AiPatchSearchStrategy {
 
     private final LlmClient llmClient;
     private final MavenSourceDiffStrategy mavenStrategy;
-    private final WebClient webClient;
+    private final HttpUtil.Client webClient;
     private final PromptRegistry promptRegistry;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public AiPatchSearchStrategy(LlmClient llmClient,
                                   MavenSourceDiffStrategy mavenStrategy,
                                   PromptRegistry promptRegistry,
-                                  @Value("${jvuln.github.token:}") String token) {
+                                  @Value("${jvuln.github.token:}") String token, HttpUtil http) {
         this.llmClient = llmClient;
         this.mavenStrategy = mavenStrategy;
         this.promptRegistry = promptRegistry;
-        HttpClient httpClient = HttpClient.create()
-                .responseTimeout(Duration.ofSeconds(30))
-                .followRedirect(true);
-        WebClient.Builder builder = WebClient.builder()
-                .baseUrl("https://api.github.com")
-                .clientConnector(new ReactorClientHttpConnector(httpClient))
-                .codecs(c -> c.defaultCodecs().maxInMemorySize(5 * 1024 * 1024))
-                .filter(RequestLogContext.webRequestFilter())
-                .defaultHeader("User-Agent", "JVuln-Platform/1.0");
-        if (token != null && !token.trim().isEmpty()) {
-            builder.defaultHeader("Authorization", "Bearer " + token);
-        }
-        this.webClient = builder.build();
+        this.webClient = http.client(true, builder -> {
+            builder
+                    .baseUrl("https://api.github.com")
+                    .codecs(c -> c.defaultCodecs().maxInMemorySize(5 * 1024 * 1024))
+                    .filter(RequestLogContext.webRequestFilter())
+                    .defaultHeader("User-Agent", "JVuln-Platform/1.0");
+            if (token != null && !token.trim().isEmpty()) {
+                builder.defaultHeader("Authorization", "Bearer " + token);
+            }
+        });
     }
 
     /**
@@ -252,12 +246,11 @@ public class AiPatchSearchStrategy {
     // ── GitHub helpers ───────────────────────────────────────────────────────────
 
     private Optional<PatchResult> searchCommitsByTerm(String term, String fullName, String cveId) {
-        String searchJson = webClient.get()
+        String searchJson = webClient.execute(client -> client.get()
                 .uri("/search/commits?q=" + encode(term) + "+repo:" + fullName)
                 .header("Accept", "application/vnd.github+json")
                 .retrieve()
-                .bodyToMono(String.class)
-                .block();
+                .bodyToMono(String.class));
 
         if (searchJson == null) return Optional.empty();
         JsonNode result;
@@ -275,12 +268,11 @@ public class AiPatchSearchStrategy {
             String message = item.path("commit").path("message").asText("");
             if (sha.isEmpty()) continue;
             try {
-                String diff = webClient.get()
+                String diff = webClient.execute(client -> client.get()
                         .uri("/repos/" + owner + "/" + repo + "/commits/" + sha)
                         .header("Accept", "application/vnd.github.diff")
                         .retrieve()
-                        .bodyToMono(String.class)
-                        .block();
+                        .bodyToMono(String.class));
                 if (diff != null && diff.contains("diff --git")) {
                     String commitUrl = "https://github.com/" + owner + "/" + repo + "/commit/" + sha;
                     return Optional.of(new PatchResult(commitUrl, sha, message, diff));
@@ -294,9 +286,9 @@ public class AiPatchSearchStrategy {
 
     private String resolveCanonicalFullName(String owner, String repo) {
         try {
-            String json = webClient.get().uri("/repos/" + owner + "/" + repo)
+            String json = webClient.execute(client -> client.get().uri("/repos/" + owner + "/" + repo)
                     .header("Accept", "application/vnd.github+json")
-                    .retrieve().bodyToMono(String.class).block();
+                    .retrieve().bodyToMono(String.class));
             if (json != null) {
                 JsonNode node = mapper.readTree(json);
                 String fn = node.path("full_name").asText(null);

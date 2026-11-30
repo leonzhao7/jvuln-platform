@@ -6,8 +6,9 @@ import {
 } from '../api'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from '../i18n'
+import ConnectionSettingsPanel from '../components/ConnectionSettingsPanel.vue'
 import {
-  BrainCircuit, Cable, Coffee, KeyRound, Network, Plus, Plug, Pencil, Trash2,
+  BrainCircuit, Coffee, KeyRound, Network, Plus, Plug, Pencil, Trash2,
   CheckCircle2, XCircle, SlidersHorizontal,
 } from 'lucide-vue-next'
 
@@ -275,59 +276,71 @@ const savePocExpCredentials = async () => {
 }
 
 /* ── Proxy & Timeouts ── */
-const emptyProxyForm = (): ProxySettings => ({
-  proxyType: 'NONE',
-  proxyHost: '',
-  proxyPort: null,
-  proxyScope: 'url',
-  urlConnectTimeout: 5000,
-  urlReadTimeout: 8000,
-  llmTimeout: 300000,
-  httpMaxRetries: 3,
-})
-
-const proxyForm = ref<ProxySettings>(emptyProxyForm())
-const proxyScopeList = computed(() => {
-  const scope = proxyForm.value.proxyScope?.trim().toLowerCase()
-  return !scope || scope === 'all' ? ['url', 'llm'] : scope.split(/[,\s]+/)
-})
-
 const proxyTypes = ['SOCKS5', 'SOCKS4', 'HTTP'] as const
-const proxyAvailable = computed(() => proxyForm.value.proxyType !== 'NONE')
-const connectionPanels = [
-  {
-    scope: 'url',
-    title: 'proxy.httpConnection',
-    fields: [
-      { key: 'urlConnectTimeout', label: 'proxy.connectTimeout' },
-      { key: 'urlReadTimeout', label: 'proxy.readTimeout' },
-    ],
-  },
-  {
-    scope: 'llm',
-    title: 'proxy.llmConnection',
-    fields: [{ key: 'llmTimeout', label: 'proxy.readTimeout' }],
-  },
-] as const
-
-const setProxyScope = (scope: 'url' | 'llm', enabled: boolean) => {
-  const scopes = new Set(proxyScopeList.value.filter(item => item === 'url' || item === 'llm'))
-  if (enabled) scopes.add(scope)
-  else scopes.delete(scope)
-  proxyForm.value.proxyScope = [...scopes].join(',') || 'none'
-}
-
+const proxyEndpoint = ref<Pick<ProxySettings, 'proxyType' | 'proxyHost' | 'proxyPort'>>({
+  proxyType: 'NONE', proxyHost: '', proxyPort: null,
+})
+const httpConnection = ref({ useProxy: false, connectTimeout: 5000, readTimeout: 8000, maxRetries: 3 })
+const llmConnection = ref({ ...httpConnection.value, readTimeout: 300000 })
+const proxyAvailable = computed(() => proxyEndpoint.value.proxyType !== 'NONE')
+const legacyLlmProxy = ref(false)
 const proxyLoading = ref(false)
 const proxyLoaded = ref(false)
 const proxySaving = ref(false)
 const proxyTesting = ref(false)
 const proxyTestResult = ref<{ ok: boolean; message?: string; error?: string } | null>(null)
 
+const setProxyForm = (settings: ProxySettings) => {
+  const scope = settings.proxyScope?.trim().toLowerCase() || 'all'
+  const scopes = scope === 'all' ? ['url', 'llm'] : scope.split(/[,\s]+/)
+  const inherited = !settings.llmProxyType || settings.llmProxyType === 'INHERIT'
+  const dedicatedType = proxyTypes.find(type => type === settings.llmProxyType)
+  const sharedConfigured = settings.proxyType !== 'NONE'
+  proxyEndpoint.value = !sharedConfigured && dedicatedType
+    ? { proxyType: dedicatedType, proxyHost: settings.llmProxyHost, proxyPort: settings.llmProxyPort }
+    : { proxyType: settings.proxyType, proxyHost: settings.proxyHost, proxyPort: settings.proxyPort }
+  legacyLlmProxy.value = Boolean(dedicatedType && sharedConfigured
+    && (dedicatedType !== settings.proxyType || settings.llmProxyHost !== settings.proxyHost
+      || settings.llmProxyPort !== settings.proxyPort))
+  httpConnection.value = {
+    useProxy: sharedConfigured && scopes.includes('url'),
+    connectTimeout: settings.urlConnectTimeout,
+    readTimeout: settings.urlReadTimeout,
+    maxRetries: settings.httpMaxRetries,
+  }
+  llmConnection.value = {
+    useProxy: Boolean(dedicatedType) || (inherited && sharedConfigured && scopes.includes('llm')),
+    connectTimeout: settings.llmConnectTimeout ?? settings.urlConnectTimeout,
+    readTimeout: settings.llmTimeout,
+    maxRetries: settings.llmMaxRetries ?? settings.httpMaxRetries,
+  }
+}
+
+const proxyDraft = (): ProxySettings => {
+  const http = httpConnection.value
+  const llm = llmConnection.value
+  const scopes: string[] = []
+  if (proxyAvailable.value && http.useProxy) scopes.push('url')
+  if (proxyAvailable.value && llm.useProxy) scopes.push('llm')
+  return {
+    ...proxyEndpoint.value,
+    proxyScope: scopes.join(',') || 'none',
+    llmProxyType: 'INHERIT',
+    llmProxyHost: null,
+    llmProxyPort: null,
+    urlConnectTimeout: http.connectTimeout,
+    urlReadTimeout: http.readTimeout,
+    llmConnectTimeout: llm.connectTimeout,
+    llmTimeout: llm.readTimeout,
+    httpMaxRetries: http.maxRetries,
+    llmMaxRetries: llm.maxRetries,
+  }
+}
+
 const loadProxy = async () => {
   proxyLoading.value = true
   try {
-    const s = await api.getProxySettings()
-    proxyForm.value = { ...emptyProxyForm(), ...s }
+    setProxyForm(await api.getProxySettings())
     proxyLoaded.value = true
   } catch {
     ElMessage.error(t('proxy.loadFailed'))
@@ -337,20 +350,17 @@ const loadProxy = async () => {
 }
 
 const saveProxy = async () => {
-  const retries = proxyForm.value.httpMaxRetries
-  if (retries === undefined || !Number.isInteger(retries) || retries < 0 || retries > 10) {
-    ElMessage.error(t('proxy.invalidBrowserRetries'))
-    return
-  }
-  if (proxyForm.value.proxyType !== 'NONE'
-      && (!proxyForm.value.proxyHost || !proxyForm.value.proxyPort)) {
-    ElMessage.error(t('proxy.hostPortRequired'))
+  const valid = [httpConnection.value, llmConnection.value].every(connection =>
+    Number.isInteger(connection.connectTimeout) && connection.connectTimeout > 0
+    && Number.isInteger(connection.readTimeout) && connection.readTimeout > 0
+    && Number.isInteger(connection.maxRetries) && connection.maxRetries >= 0 && connection.maxRetries <= 10)
+  if (!valid) {
+    ElMessage.error(t('proxy.invalidConnection'))
     return
   }
   proxySaving.value = true
   try {
-    const s = await api.updateProxySettings(proxyForm.value)
-    proxyForm.value = { ...emptyProxyForm(), ...s }
+    setProxyForm(await api.updateProxySettings(proxyDraft()))
     ElMessage.success(t('proxy.saveSuccess'))
   } catch (e: any) {
     ElMessage.error(e.response?.data?.error ?? t('proxy.saveFailed'))
@@ -360,15 +370,10 @@ const saveProxy = async () => {
 }
 
 const testProxy = async () => {
-  if (proxyForm.value.proxyType !== 'NONE'
-      && (!proxyForm.value.proxyHost || !proxyForm.value.proxyPort)) {
-    ElMessage.error(t('proxy.hostPortRequired'))
-    return
-  }
   proxyTesting.value = true
   proxyTestResult.value = null
   try {
-    proxyTestResult.value = await api.testProxy(proxyForm.value)
+    proxyTestResult.value = await api.testProxy(proxyEndpoint.value)
   } catch (e: any) {
     proxyTestResult.value = { ok: false, error: e.response?.data?.error ?? e.message }
   } finally {
@@ -704,19 +709,19 @@ onMounted(() => {
           </div>
         </template>
 
-        <el-form :model="proxyForm" label-position="left" class="jv-connection-row" @submit.prevent>
+        <el-form :model="proxyEndpoint" label-position="left" class="jv-connection-row" @submit.prevent>
           <el-form-item :label="t('proxy.proxyType')">
-            <el-select v-model="proxyForm.proxyType" class="jv-connection-proxy-type">
+            <el-select v-model="proxyEndpoint.proxyType" class="jv-connection-proxy-type">
               <el-option label="NONE" value="NONE" />
               <el-option v-for="type in proxyTypes" :key="type" :label="type" :value="type" />
             </el-select>
           </el-form-item>
           <el-form-item :label="t('proxy.proxyHost')">
-            <el-input v-model="proxyForm.proxyHost" class="jv-connection-proxy-host"
+            <el-input v-model="proxyEndpoint.proxyHost" class="jv-connection-proxy-host"
               :placeholder="t('proxy.proxyHostPlaceholder')" :disabled="!proxyAvailable" />
           </el-form-item>
           <el-form-item :label="t('proxy.proxyPort')">
-            <el-input v-model.number="proxyForm.proxyPort" class="jv-connection-proxy-port"
+            <el-input v-model.number="proxyEndpoint.proxyPort" class="jv-connection-proxy-port"
               type="number" :min="1" :max="65535" :placeholder="t('proxy.proxyPortPlaceholder')"
               :disabled="!proxyAvailable" />
           </el-form-item>
@@ -737,28 +742,12 @@ onMounted(() => {
         </el-form>
       </el-card>
 
-      <el-card v-for="panel in connectionPanels" :key="panel.scope" class="jv-settings-card jv-connection-card">
-        <template #header>
-          <div class="jv-card-head">
-            <span class="jv-panel-head-icon"><Cable :size="14" :stroke-width="2" /></span>
-            <span class="jv-panel-head-title">{{ t(panel.title) }}</span>
-          </div>
-        </template>
+      <ConnectionSettingsPanel v-model="httpConnection" :title="t('proxy.httpConnection')"
+        :proxy-available="proxyAvailable" />
+      <ConnectionSettingsPanel v-model="llmConnection" :title="t('proxy.llmConnection')"
+        :proxy-available="proxyAvailable" />
 
-        <el-form :model="proxyForm" label-position="left" class="jv-connection-row" @submit.prevent>
-          <el-form-item :label="t('proxy.useProxy')">
-            <el-switch :model-value="proxyAvailable && proxyScopeList.includes(panel.scope)" :disabled="!proxyAvailable"
-              @update:model-value="setProxyScope(panel.scope, $event === true)" />
-          </el-form-item>
-          <el-form-item v-for="field in panel.fields" :key="field.key" :label="t(field.label)">
-            <el-input-number v-model="proxyForm[field.key]" :min="1" :max="2147483647" :precision="0" />
-          </el-form-item>
-          <el-form-item v-if="panel.scope === 'url'" :label="t('proxy.browserRetries')" class="jv-connection-retries">
-            <el-input-number v-model="proxyForm.httpMaxRetries" :min="0" :max="10" :precision="0" />
-          </el-form-item>
-        </el-form>
-      </el-card>
-
+      <p v-if="legacyLlmProxy" class="jv-connection-note">{{ t('proxy.legacyLlmProxy') }}</p>
       <div class="jv-connection-actions">
         <el-button type="primary" :loading="proxySaving" :disabled="!proxyLoaded" @click="saveProxy">
           {{ t('proxy.save') }}

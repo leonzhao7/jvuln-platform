@@ -3,17 +3,14 @@ package com.jvuln.collector.source;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jvuln.store.model.CveIntelligence;
+import com.jvuln.llm.util.HttpUtil;
 import com.jvuln.util.RequestLogContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.ExchangeStrategies;
-import org.springframework.web.reactive.function.client.WebClient;
-import reactor.netty.http.client.HttpClient;
 
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -26,7 +23,6 @@ import java.util.regex.Pattern;
 public class GiteeSource implements IntelSource {
 
     private static final Logger log = LoggerFactory.getLogger(GiteeSource.class);
-    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(20);
     private static final int MAX_IN_MEMORY_SIZE = 5 * 1024 * 1024;
     private static final Pattern GITEE_URL_PATTERN =
             Pattern.compile("https?://gitee\\.com/([^/]+)/([^/#?]+)(?:/.*)?", Pattern.CASE_INSENSITIVE);
@@ -36,20 +32,17 @@ public class GiteeSource implements IntelSource {
     private static final Pattern COORDINATE_PATTERN =
             Pattern.compile("([a-zA-Z0-9_.-]+):([a-zA-Z0-9_.-]+)");
 
-    private final WebClient webClient;
+    private final HttpUtil.Client webClient;
     private final ObjectMapper mapper = new ObjectMapper();
 
-    public GiteeSource() {
-        HttpClient httpClient = HttpClient.create().responseTimeout(REQUEST_TIMEOUT);
-        this.webClient = WebClient.builder()
+    public GiteeSource(HttpUtil http) {
+        this.webClient = http.client(builder -> builder
                 .baseUrl("https://gitee.com")
-                .clientConnector(new ReactorClientHttpConnector(httpClient))
                 .exchangeStrategies(ExchangeStrategies.builder()
                         .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(MAX_IN_MEMORY_SIZE))
                         .build())
                 .filter(RequestLogContext.webRequestFilter())
-                .defaultHeader("User-Agent", "JVuln-Platform/1.0")
-                .build();
+                .defaultHeader("User-Agent", "JVuln-Platform/1.0"));
     }
 
     @Override
@@ -59,7 +52,7 @@ public class GiteeSource implements IntelSource {
     public IntelFragment collect(String cveId) throws Exception {
         log.info("Fetching from Gitee search: {}", cveId);
 
-        String raw = webClient.get()
+        String raw = webClient.execute(client -> client.get()
                 .uri(uriBuilder -> uriBuilder
                         .path("/api/v5/search/issues")
                         .queryParam("q", cveId)
@@ -68,8 +61,7 @@ public class GiteeSource implements IntelSource {
                         .build())
                 .accept(MediaType.APPLICATION_JSON)
                 .retrieve()
-                .bodyToMono(String.class)
-                .block(REQUEST_TIMEOUT.plusSeconds(5));
+                .bodyToMono(String.class));
 
         JsonNode root = mapper.readTree(raw);
         JsonNode issues = root.isArray() ? root : root.path("issues");

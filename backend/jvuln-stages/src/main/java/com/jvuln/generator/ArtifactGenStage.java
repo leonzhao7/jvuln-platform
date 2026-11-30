@@ -217,7 +217,8 @@ public class ArtifactGenStage implements Stage {
                     if (emptyResponses >= MAX_EMPTY_AGENT_RESPONSES
                             && agentCtx.phase != AgentPhase.PLAN && agentCtx.phase != AgentPhase.GENERATE_MINIMAL) {
                         ValidationResult forcedValidation = validationEngine.validateArtifacts(agentCtx, "full");
-                        agentCtx.lastValidation = forcedValidation;
+                        agentCtx.recordValidation(forcedValidation);
+                        agentCtx.phase = phaseEngine.nextPhaseAfterValidation(agentCtx, forcedValidation, remaining - 1);
                         agentCtx.lastDirective = phaseEngine.buildPhaseDirective(agentCtx, forcedValidation);
                         String directive = "The backend validator was triggered because you stopped using tools.\n"
                                 + phaseEngine.renderPhaseDirective(agentCtx.lastDirective);
@@ -242,10 +243,16 @@ public class ArtifactGenStage implements Stage {
                 boolean wroteVulnDemo = false;
                 boolean wrotePoc = false;
                 boolean ranValidation = false;
+                boolean finishProcessed = false;
                 AgentPhase phaseBeforeTurn = agentCtx.phase;
 
                 for (LlmRequest.ContentBlock block : response.getToolUses()) {
                     String toolName = block.getToolName();
+                    if (finishProcessed) {
+                        toolResults.add(LlmRequest.ContentBlock.toolResultError(block.getToolUseId(),
+                                "finish() already reviewed this batch. Follow its feedback in the next turn before taking another action."));
+                        continue;
+                    }
                     log.info("Agent tool call: turn={} phase={} tool={} input={}",
                             turn + 1, agentCtx.phase, toolName, contextBuilder.summarizeToolInput(toolName, block.getToolInput()));
                     if (!phaseEngine.isToolAllowed(agentCtx.phase, toolName)) {
@@ -265,29 +272,13 @@ public class ArtifactGenStage implements Stage {
                     }
 
                     if ("finish".equals(block.getToolName())) {
-                        VerificationReview review = reviewEngine.reviewGeneratedArtifacts(ctx, agentCtx, block.getToolInput(),
-                                inputs.intelligence, inputs.referenceAnalysis, inputs.pocExpFindings,
-                                inputs.vulnerabilityFacts, inputs.triggerChain, inputs.rootCause,
-                                inputs.patchDiff, inputs.artifact);
-                        agentCtx.verificationReview = review;
-
-                        boolean canRetry = review.requiresRevision()
-                                && agentCtx.reviewRevisions < MAX_REVIEW_REVISIONS
-                                && turn + REVIEW_CONTINUE_BUFFER < MAX_AGENT_TURNS;
-                        if (canRetry) {
-                            agentCtx.reviewRevisions++;
-                            toolResults.add(LlmRequest.ContentBlock.toolResultError(block.getToolUseId(),
-                                    reviewEngine.buildReviewerFeedback(review, agentCtx.reviewRevisions)));
-                            log.info("Agent finish rejected by reviewer: verdict={} revision={}/{}",
-                                    review.verdict, agentCtx.reviewRevisions, MAX_REVIEW_REVISIONS);
-                        } else {
-                            finished = true;
-                            agentCtx.summary = reviewEngine.mergeSummaryWithReview(block.getToolInput(), review);
-                            toolResults.add(LlmRequest.ContentBlock.toolResult(block.getToolUseId(),
-                                    reviewEngine.buildFinishAcceptedMessage(review)));
-                            log.info("Agent finish accepted with reviewer verdict {}", review.verdict);
-                        }
-                        break;
+                        finished = handleFinish(ctx, agentCtx, inputs, block, toolResults, turn);
+                        finishProcessed = true;
+                        // finish() already validated every write in this batch before reviewing it.
+                        wroteVulnDemo = false;
+                        wrotePoc = false;
+                        ranValidation = false;
+                        continue;
                     }
 
                     String result = executeToolCall(agentCtx, block);
@@ -313,7 +304,7 @@ public class ArtifactGenStage implements Stage {
                     log.info("Agent auto-validation start: turn={} previousPhase={} focus={} wroteVulnDemo={} wrotePoc={}",
                             turn + 1, phaseBeforeTurn, focus, wroteVulnDemo, wrotePoc);
                     ValidationResult autoValidation = validationEngine.validateArtifacts(agentCtx, focus);
-                    agentCtx.lastValidation = autoValidation;
+                    agentCtx.recordValidation(autoValidation);
                     agentCtx.phase = phaseEngine.nextPhaseAfterValidation(agentCtx, autoValidation, remaining - 1);
                     agentCtx.lastDirective = phaseEngine.buildPhaseDirective(agentCtx, autoValidation);
                     log.info("Agent auto-validation done: turn={} nextPhase={} result={}",
@@ -383,6 +374,38 @@ public class ArtifactGenStage implements Stage {
         }
         return new Stage4Inputs(intelligence, referenceAnalysis, pocExpFindings, patchDiff,
                 vulnerabilityFacts, triggerChain, rootCause, artifact, javaProfile, plan, traceTarget);
+    }
+
+    private boolean handleFinish(PipelineContext ctx, AgentContext agentCtx, Stage4Inputs inputs,
+                                 LlmRequest.ContentBlock block, List<LlmRequest.ContentBlock> toolResults,
+                                 int turn) throws Exception {
+        // Never review a prior attempt or a file batch that has not actually been executed.
+        agentCtx.recordValidation(validationEngine.validateArtifacts(agentCtx, "full"));
+        agentCtx.recordReview(reviewEngine.reviewGeneratedArtifacts(ctx, agentCtx, block.getToolInput(),
+                inputs.intelligence, inputs.referenceAnalysis, inputs.pocExpFindings,
+                inputs.vulnerabilityFacts, inputs.triggerChain, inputs.rootCause,
+                inputs.patchDiff, inputs.artifact));
+        VerificationReview review = agentCtx.verificationReview;
+        boolean canRetry = review.requiresRevision() && agentCtx.reviewRevisions < MAX_REVIEW_REVISIONS
+                && turn + REVIEW_CONTINUE_BUFFER < MAX_AGENT_TURNS;
+        if (canRetry) {
+            agentCtx.reviewRevisions++;
+            agentCtx.phase = phaseEngine.nextPhaseAfterValidation(agentCtx, agentCtx.lastValidation,
+                    MAX_AGENT_TURNS - turn - 1);
+            agentCtx.lastDirective = phaseEngine.buildPhaseDirective(agentCtx, agentCtx.lastValidation);
+            String feedback = reviewEngine.buildReviewerFeedback(review, agentCtx.reviewRevisions)
+                    + "\n" + phaseEngine.renderPhaseDirective(agentCtx.lastDirective);
+            toolResults.add(LlmRequest.ContentBlock.toolResultError(block.getToolUseId(), feedback));
+            log.info("Agent finish rejected by reviewer: verdict={} revision={}/{} nextPhase={}",
+                    review.verdict, agentCtx.reviewRevisions, MAX_REVIEW_REVISIONS, agentCtx.phase);
+            return false;
+        }
+        agentCtx.summary = reviewEngine.mergeSummaryWithReview(block.getToolInput(), review);
+        agentCtx.phase = AgentPhase.FINISHED;
+        toolResults.add(LlmRequest.ContentBlock.toolResult(block.getToolUseId(),
+                reviewEngine.buildFinishAcceptedMessage(review)));
+        log.info("Agent finish finalized with reviewer verdict {}", review.verdict);
+        return true;
     }
 
     private AgentSession initializeAgentSession(PipelineContext ctx, Stage4Inputs inputs,
@@ -496,11 +519,11 @@ public class ArtifactGenStage implements Stage {
     private StageResult completeAgentRun(PipelineContext ctx, AgentContext agentCtx,
                                          Path memoryFile, Stage4Inputs inputs) throws Exception {
         if (agentCtx.summary == null) {
-            agentCtx.lastValidation = validationEngine.validateArtifacts(agentCtx, "full");
-            agentCtx.verificationReview = reviewEngine.reviewGeneratedArtifacts(ctx, agentCtx, null,
+            agentCtx.recordValidation(validationEngine.validateArtifacts(agentCtx, "full"));
+            agentCtx.recordReview(reviewEngine.reviewGeneratedArtifacts(ctx, agentCtx, null,
                     inputs.intelligence, inputs.referenceAnalysis, inputs.pocExpFindings,
                     inputs.vulnerabilityFacts, inputs.triggerChain, inputs.rootCause,
-                    inputs.patchDiff, inputs.artifact);
+                    inputs.patchDiff, inputs.artifact));
             agentCtx.summary = buildForcedSummary(agentCtx);
         }
         Map<String, Object> output = agentCtx.buildOutput();
@@ -598,7 +621,7 @@ public class ArtifactGenStage implements Stage {
     private String doValidateArtifacts(AgentContext ctx, JsonNode input) throws Exception {
         String focus = input.path("focus").asText("full").trim();
         ValidationResult result = validationEngine.validateArtifacts(ctx, focus.isEmpty() ? "full" : focus);
-        ctx.lastValidation = result;
+        ctx.recordValidation(result);
         return llmHelper.renderJson(result.toMap());
     }
 

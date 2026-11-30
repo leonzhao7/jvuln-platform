@@ -1,15 +1,13 @@
 package com.jvuln.collector;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jvuln.llm.util.HttpUtil;
 import com.jvuln.store.model.PocExpSearchResult;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.http.client.reactive.ReactorClientHttpConnector;
-import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
 import reactor.netty.DisposableServer;
-import reactor.netty.http.client.HttpClient;
 import reactor.netty.http.server.HttpServer;
 
 import java.time.Duration;
@@ -49,19 +47,19 @@ class TavilyPocSearcherRetryTest {
     }
 
     @Test
-    void retriesReadTimeoutsThreeTimesAndReturnsTheFinalFailure() {
+    void retriesReadTimeoutsAccordingToConfigurationAndReturnsTheFinalFailure() {
         stall = true;
         List<String> progress = new ArrayList<>();
 
         PocExpSearchResult result = searcher(Duration.ofMillis(150))
                 .search("CVE-2021-21350", progress::add);
 
-        assertEquals(4, requests.get());
+        assertEquals(3, requests.get());
         assertEquals("FAILED", result.getSearchStatus().getStatus());
-        assertEquals(4, result.getSearchStatus().getAttempts());
+        assertEquals(3, result.getSearchStatus().getAttempts());
         assertTrue(result.getSearchStatus().getErrorMessage().contains("ReadTimeoutException"));
         assertTrue(result.getFindings().isEmpty());
-        assertTrue(progress.contains("Tavily PoC/EXP search retry 3/3"));
+        assertTrue(progress.contains("Tavily PoC/EXP search retry 2/2"));
     }
 
     @Test
@@ -105,10 +103,8 @@ class TavilyPocSearcherRetryTest {
     }
 
     private TavilyPocSearcher searcher(Duration timeout) {
-        WebClient client = WebClient.builder()
-                .baseUrl("http://127.0.0.1:" + server.port())
-                .clientConnector(new ReactorClientHttpConnector(HttpClient.create().responseTimeout(timeout)))
-                .build();
+        HttpUtil http = HttpUtil.fixed(5000, (int) timeout.toMillis(), 300000, 2);
+        HttpUtil.Client client = http.client(builder -> builder.baseUrl("http://127.0.0.1:" + server.port()));
         return new TavilyPocSearcher("test-key", new ObjectMapper(), null, client);
     }
 }

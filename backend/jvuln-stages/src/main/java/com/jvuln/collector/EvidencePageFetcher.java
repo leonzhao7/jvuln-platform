@@ -11,6 +11,11 @@ public interface EvidencePageFetcher {
 
     FetchOutcome fetch(String url);
 
+    /** Retrieves complete page text and source, without the evidence-excerpt character cap. */
+    default FetchOutcome fetchFullPage(String url) {
+        return FetchOutcome.failed("Full-page retrieval is not supported");
+    }
+
     /** Downloads a single image, enforcing the same public-URL policy as page fetches. */
     ImageOutcome fetchImage(String url);
 
@@ -19,13 +24,22 @@ public interface EvidencePageFetcher {
         private final String excerpt;
         private final String errorMessage;
         private final List<String> imageUrls;
+        private final String source;
+        private final String contentType;
 
         private FetchOutcome(EvidenceResult.FetchStatus status,
                              String excerpt, String errorMessage, List<String> imageUrls) {
+            this(status, excerpt, errorMessage, imageUrls, "", "");
+        }
+
+        private FetchOutcome(EvidenceResult.FetchStatus status, String excerpt, String errorMessage,
+                             List<String> imageUrls, String source, String contentType) {
             this.status = status;
             this.excerpt = text(excerpt);
             this.errorMessage = text(errorMessage);
             this.imageUrls = imageUrls == null ? Collections.emptyList() : imageUrls;
+            this.source = text(source);
+            this.contentType = text(contentType);
         }
 
         public static FetchOutcome success(String excerpt) {
@@ -35,6 +49,11 @@ public interface EvidencePageFetcher {
 
         public static FetchOutcome success(String excerpt, List<String> imageUrls) {
             return new FetchOutcome(EvidenceResult.FetchStatus.SUCCESS, excerpt, "", imageUrls);
+        }
+
+        public static FetchOutcome fullPage(String content, String source, String contentType) {
+            return new FetchOutcome(EvidenceResult.FetchStatus.SUCCESS, content, "",
+                    Collections.emptyList(), source, contentType);
         }
 
         public static FetchOutcome failed(String errorMessage) {
@@ -56,6 +75,8 @@ public interface EvidencePageFetcher {
         public String getExcerpt() { return excerpt; }
         public String getErrorMessage() { return errorMessage; }
         public List<String> getImageUrls() { return imageUrls; }
+        public String getSource() { return source; }
+        public String getContentType() { return contentType; }
     }
 
     class ImageOutcome {

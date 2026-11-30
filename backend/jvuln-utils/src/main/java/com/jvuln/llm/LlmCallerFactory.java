@@ -2,18 +2,18 @@ package com.jvuln.llm;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jvuln.llm.impl.LlmConfigProvider;
-import com.jvuln.util.DbProxyConfigProvider;
+import com.jvuln.llm.util.HttpUtil;
 import org.springframework.stereotype.Component;
 
 @Component
 public class LlmCallerFactory {
 
     private final LlmAuditLogger auditLogger;
-    private final DbProxyConfigProvider proxyConfigProvider;
+    private final HttpUtil http;
 
-    public LlmCallerFactory(LlmAuditLogger auditLogger, DbProxyConfigProvider proxyConfigProvider) {
+    public LlmCallerFactory(LlmAuditLogger auditLogger, HttpUtil http) {
         this.auditLogger = auditLogger;
-        this.proxyConfigProvider = proxyConfigProvider;
+        this.http = http == null ? HttpUtil.defaults() : http;
     }
 
     public LlmProtocolCaller createCaller(LlmConfigProvider.ActiveConfig config,
@@ -24,16 +24,14 @@ public class LlmCallerFactory {
         if (mapper == null) {
             throw new IllegalArgumentException("ObjectMapper is required");
         }
-        int llmTimeoutMs = proxyConfigProvider != null
-                ? proxyConfigProvider.getProxyConfig().getLlmTimeout() : 300000;
         LlmEndpoint endpoint = LlmEndpoint.fromPath(config.getEndpoint());
         switch (endpoint) {
             case CHAT_COMPLETIONS:
-                return new ChatCaller(config, mapper, auditLogger, llmTimeoutMs);
+                return new ChatCaller(config, mapper, auditLogger, http);
             case RESPONSES:
-                return new ResponsesCaller(config, mapper, auditLogger, llmTimeoutMs);
+                return new ResponsesCaller(config, mapper, auditLogger, http);
             case MESSAGES:
-                return new MessagesCaller(config, mapper, auditLogger, llmTimeoutMs);
+                return new MessagesCaller(config, mapper, auditLogger, http);
             default:
                 throw new IllegalArgumentException("Unsupported LLM endpoint: " + config.getEndpoint());
         }

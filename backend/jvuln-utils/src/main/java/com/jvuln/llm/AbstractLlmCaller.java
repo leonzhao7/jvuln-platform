@@ -7,13 +7,9 @@ import com.jvuln.llm.impl.LlmConfigProvider;
 import com.jvuln.llm.util.HttpUtil;
 import com.jvuln.util.RequestLogContext;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.reactive.ReactorClientHttpConnector;
-import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Flux;
-import reactor.netty.http.client.HttpClient;
 
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -24,12 +20,12 @@ abstract class AbstractLlmCaller implements LlmProtocolCaller {
     protected final String model;
     private final String endpointUri;
     private final String endpointPath;
-    private final WebClient webClient;
+    private final HttpUtil.Client webClient;
     private final LlmAuditLogger auditLogger;
 
     AbstractLlmCaller(LlmConfigProvider.ActiveConfig config, ObjectMapper mapper,
                       LlmEndpoint expectedEndpoint, boolean messagesHeaders,
-                      LlmAuditLogger auditLogger, int llmTimeoutMs) {
+                      LlmAuditLogger auditLogger, HttpUtil http) {
         if (config == null) {
             throw new IllegalArgumentException("LLM config is required");
         }
@@ -45,22 +41,20 @@ abstract class AbstractLlmCaller implements LlmProtocolCaller {
         this.model = config.getModel();
         this.endpointPath = expectedEndpoint.getPath();
         this.endpointUri = expectedEndpoint.resolveUri(config.getBaseUrl());
-        this.webClient = buildWebClient(config.getApiKey(), messagesHeaders, config.getUserAgent(), llmTimeoutMs);
+        this.webClient = buildWebClient(http, config.getApiKey(), messagesHeaders, config.getUserAgent());
         this.auditLogger = auditLogger;
     }
 
     protected String postJson(ObjectNode body) {
         String raw;
         try {
-            raw = HttpUtil.executeBlockingWithRetry(
+            raw = webClient.execute(
                     client -> client.post()
                             .uri(endpointUri)
                             .contentType(MediaType.APPLICATION_JSON)
                             .bodyValue(body.toString())
                             .retrieve()
-                            .bodyToMono(String.class),
-                    webClient,
-                    "LLM API request to " + endpointPath
+                            .bodyToMono(String.class)
             );
         } catch (WebClientResponseException e) {
             if (auditLogger != null) {
@@ -75,16 +69,14 @@ abstract class AbstractLlmCaller implements LlmProtocolCaller {
     }
 
     protected Flux<String> postSse(ObjectNode body) {
-        return HttpUtil.executeFluxWithRetry(
+        return webClient.stream(
                 client -> client.post()
                         .uri(endpointUri)
                         .contentType(MediaType.APPLICATION_JSON)
                         .accept(MediaType.TEXT_EVENT_STREAM)
                         .bodyValue(body.toString())
                         .retrieve()
-                        .bodyToFlux(String.class),
-                webClient,
-                "LLM streaming API request to " + endpointPath
+                        .bodyToFlux(String.class)
         );
     }
 
@@ -133,27 +125,23 @@ abstract class AbstractLlmCaller implements LlmProtocolCaller {
         return new RuntimeException("LLM streaming error from " + endpointPath + ": " + message);
     }
 
-    private WebClient buildWebClient(String apiKey, boolean messagesHeaders, String userAgent,
-                                      int llmTimeoutMs) {
-        HttpClient httpClient = HttpClient.create()
-                .responseTimeout(Duration.ofMillis(llmTimeoutMs));
-        WebClient.Builder builder = WebClient.builder()
-                .clientConnector(new ReactorClientHttpConnector(httpClient))
-                .filter(RequestLogContext.llmRequestFilter(model, endpointPath))
-                .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(10 * 1024 * 1024));
-        if (userAgent != null && !userAgent.trim().isEmpty()) {
-            builder.defaultHeader("User-Agent", userAgent);
-        }
-        if (messagesHeaders) {
-            builder.defaultHeader("anthropic-version", "2023-06-01");
-        }
-        if (apiKey != null && !apiKey.trim().isEmpty()) {
-            builder.defaultHeader("Authorization", "Bearer " + apiKey);
-            if (messagesHeaders) {
-                builder.defaultHeader("x-api-key", apiKey);
+    private HttpUtil.Client buildWebClient(HttpUtil http, String apiKey, boolean messagesHeaders, String userAgent) {
+        return http.llmClient(builder -> {
+            builder.filter(RequestLogContext.llmRequestFilter(model, endpointPath))
+                    .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(10 * 1024 * 1024));
+            if (userAgent != null && !userAgent.trim().isEmpty()) {
+                builder.defaultHeader("User-Agent", userAgent);
             }
-        }
-        return builder.build();
+            if (messagesHeaders) {
+                builder.defaultHeader("anthropic-version", "2023-06-01");
+            }
+            if (apiKey != null && !apiKey.trim().isEmpty()) {
+                builder.defaultHeader("Authorization", "Bearer " + apiKey);
+                if (messagesHeaders) {
+                    builder.defaultHeader("x-api-key", apiKey);
+                }
+            }
+        });
     }
 
     private RuntimeException apiException(WebClientResponseException e) {

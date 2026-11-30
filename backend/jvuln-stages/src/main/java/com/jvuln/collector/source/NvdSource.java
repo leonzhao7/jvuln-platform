@@ -4,17 +4,15 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jvuln.store.model.CveIntelligence;
 import com.jvuln.store.model.SourceData;
+import com.jvuln.llm.util.HttpUtil;
 import com.jvuln.util.RequestLogContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
-import reactor.netty.http.client.HttpClient;
 
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -25,20 +23,23 @@ import java.util.regex.Pattern;
 public class NvdSource implements IntelSource {
 
     private static final Logger log = LoggerFactory.getLogger(NvdSource.class);
-    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(20);
-    private final WebClient webClient;
+    private final HttpUtil.Client webClient;
     private final ObjectMapper mapper = new ObjectMapper();
 
-    public NvdSource(@Value("${jvuln.nvd.api-key:}") String apiKey) {
-        HttpClient httpClient = HttpClient.create().responseTimeout(REQUEST_TIMEOUT);
-        WebClient.Builder builder = WebClient.builder()
-                .baseUrl("https://services.nvd.nist.gov/rest/json/cves/2.0")
-                .clientConnector(new ReactorClientHttpConnector(httpClient))
-                .filter(RequestLogContext.webRequestFilter());
-        if (apiKey != null && !apiKey.trim().isEmpty()) {
-            builder.defaultHeader("apiKey", apiKey);
-        }
-        this.webClient = builder.build();
+    public NvdSource(String apiKey) {
+        this(apiKey, HttpUtil.defaults());
+    }
+
+    @Autowired
+    public NvdSource(@Value("${jvuln.nvd.api-key:}") String apiKey, HttpUtil http) {
+        this.webClient = http.client(builder -> {
+            builder
+                    .baseUrl("https://services.nvd.nist.gov/rest/json/cves/2.0")
+                    .filter(RequestLogContext.webRequestFilter());
+            if (apiKey != null && !apiKey.trim().isEmpty()) {
+                builder.defaultHeader("apiKey", apiKey);
+            }
+        });
     }
 
     @Override
@@ -49,10 +50,9 @@ public class NvdSource implements IntelSource {
         log.info("Fetching from NVD: {}", cveId);
         String raw;
         try {
-            raw = webClient.get()
+            raw = webClient.execute(client -> client.get()
                     .uri(uriBuilder -> uriBuilder.queryParam("cveId", cveId).build())
-                    .retrieve().bodyToMono(String.class)
-                    .block(REQUEST_TIMEOUT.plusSeconds(5));
+                    .retrieve().bodyToMono(String.class));
         } catch (WebClientResponseException e) {
             if (e.getRawStatusCode() == 404) {
                 return IntelFragment.notFound(name(), e.getResponseBodyAsString());

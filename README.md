@@ -78,6 +78,18 @@ Open `http://localhost:5173/settings`. The Settings page supports multiple LLM c
 - **Activate:** make this configuration the active Pipeline LLM.
 - **Test:** send a lightweight request to verify connectivity and credentials.
 
+### Stage 1 PoC/EXP references
+
+Stage 1 can use Tavily to find public PoC/EXP references. GitHub projects are downloaded to `references/poc-repositories/`; other public pages are extracted with MinerU and saved under `references/poc-exp/`.
+
+If MinerU rejects a page, fails, or is not configured, the platform downloads the full page directly. It saves the complete HTML/text source and readable text with code formatting preserved. Downloads are limited to 8 MiB per page; oversized responses fail instead of being truncated. Stage 1 embeds a bounded preview, and Stage 4 uses `contentPath` to read the complete text. The Markdown header identifies the saved source file. If both retrieval methods fail, their errors are recorded together.
+
+### HTTP timeouts and retries
+
+In **Settings**, use the **Proxy** panel to set the proxy type, host, and port. **HTTP Connection** and **LLM Connection** each have their own switch for using that proxy, connect and read timeouts, and retry limit. Saved values apply to new requests without restarting. The default is 3 retries (4 attempts); set it to 0 to disable retries. Transient connection errors, timeouts, and HTTP 408, 429, and 5xx responses are retried with backoff. Task creation and other writes that could be duplicated are sent once. LLM streams are not replayed once they have delivered data.
+
+The browser uses the **HTTP Connection** retry limit for read requests and progress connections. Set the browser API timeout with `BROWSER_HTTP_TIMEOUT_MS` on the server (default: 300000 ms). For the progress stream this bounds the connection setup only.
+
 ## Frontend UI and Localization
 
 The frontend uses an IBM Carbon-inspired dark theme: angular components, high-contrast dark surfaces, blue primary actions, and semantic status colors.
@@ -192,10 +204,11 @@ Stage 4 generates and validates the educational demo. If the PoC remains unverif
    - On successful completion of Stage 4, Stage 5 writes `report/report.md`.
 
 **Current Stage 4 behavior:**
-- Hard cap of 80 turns, but optimized to finish in as few real turns as possible.
+- Hard cap of 40 turns, but optimized to finish in as few real turns as possible.
 - `4_memory.json` preserves failure context across reruns, but reruns start with a fresh turn budget.
 - Before startup validation, the backend cleans up stale demo processes in the same workspace and diagnoses port `18080` conflicts explicitly.
-- If backend validation proves compile/startup/PoC success, backend evidence wins over a reviewer LLM that still says `unverified`.
+- PoC execution checks require exit 0 and complete observed startup/request/response/verify steps. Empty scripts, marker-only output, failed commands, and truncated evidence remain unverified.
+- `pocExecutionOk` means execution evidence is complete; `pocVerified` additionally requires independent CVE-specific review. Reviewer rejection is honored and reopens repairs. Every `finish` runs fresh validation; prior attempts and agent success claims cannot bypass it. Manual uploads use the same execution and review requirements.
 
 **Version Resolution:**
 - Spring Boot managed dependencies (e.g., `tomcat-embed-core`) → override version property (e.g., `<tomcat.version>9.0.98</tomcat.version>`)

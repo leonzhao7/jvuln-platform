@@ -2,16 +2,13 @@ package com.jvuln.patcher.strategy;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jvuln.llm.util.HttpUtil;
 import com.jvuln.util.RequestLogContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.client.WebClient;
-import reactor.netty.http.client.HttpClient;
 
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -29,23 +26,20 @@ public class CveCommitSearchStrategy implements LocateStrategy {
     private static final Logger log = LoggerFactory.getLogger(CveCommitSearchStrategy.class);
     private static final Pattern REPO_PAT = Pattern.compile("github\\.com/([^/]+)/([^/.]+?)(?:\\.git)?$");
 
-    private final WebClient webClient;
+    private final HttpUtil.Client webClient;
     private final ObjectMapper mapper = new ObjectMapper();
 
-    public CveCommitSearchStrategy(@Value("${jvuln.github.token:}") String token) {
-        HttpClient httpClient = HttpClient.create()
-                .responseTimeout(Duration.ofSeconds(30))
-                .followRedirect(true);
-        WebClient.Builder builder = WebClient.builder()
-                .baseUrl("https://api.github.com")
-                .clientConnector(new ReactorClientHttpConnector(httpClient))
-                .codecs(c -> c.defaultCodecs().maxInMemorySize(5 * 1024 * 1024))
-                .filter(RequestLogContext.webRequestFilter())
-                .defaultHeader("User-Agent", "JVuln-Platform/1.0");
-        if (token != null && !token.trim().isEmpty()) {
-            builder.defaultHeader("Authorization", "Bearer " + token);
-        }
-        this.webClient = builder.build();
+    public CveCommitSearchStrategy(@Value("${jvuln.github.token:}") String token, HttpUtil http) {
+        this.webClient = http.client(true, builder -> {
+            builder
+                    .baseUrl("https://api.github.com")
+                    .codecs(c -> c.defaultCodecs().maxInMemorySize(5 * 1024 * 1024))
+                    .filter(RequestLogContext.webRequestFilter())
+                    .defaultHeader("User-Agent", "JVuln-Platform/1.0");
+            if (token != null && !token.trim().isEmpty()) {
+                builder.defaultHeader("Authorization", "Bearer " + token);
+            }
+        });
     }
 
     @Override
@@ -68,12 +62,11 @@ public class CveCommitSearchStrategy implements LocateStrategy {
         String fullName = resolveCanonicalFullName(owner, repo);
         log.info("CveCommitSearch: searching for {} in {} (sourceRepo={})", cveId, fullName, owner + "/" + repo);
 
-        String searchJson = webClient.get()
+        String searchJson = webClient.execute(client -> client.get()
                 .uri("/search/commits?q=" + cveId + "+repo:" + fullName)
                 .header("Accept", "application/vnd.github+json")
                 .retrieve()
-                .bodyToMono(String.class)
-                .block();
+                .bodyToMono(String.class));
 
         if (searchJson == null) return Optional.empty();
         JsonNode result = mapper.readTree(searchJson);
@@ -98,12 +91,11 @@ public class CveCommitSearchStrategy implements LocateStrategy {
             if (sha.isEmpty()) continue;
 
             try {
-                String diff = webClient.get()
+                String diff = webClient.execute(client -> client.get()
                         .uri("/repos/" + canonOwner + "/" + canonRepo + "/commits/" + sha)
                         .header("Accept", "application/vnd.github.diff")
                         .retrieve()
-                        .bodyToMono(String.class)
-                        .block();
+                        .bodyToMono(String.class));
 
                 if (diff != null && diff.contains("diff --git")) {
                     String shortSha = sha.substring(0, Math.min(10, sha.length()));
@@ -156,12 +148,11 @@ public class CveCommitSearchStrategy implements LocateStrategy {
 
     /** Resolves the canonical "owner/repo" by following any GitHub repo transfers/renames. */
     private String resolveCanonicalFullName(String owner, String repo) {        try {
-            String repoJson = webClient.get()
+            String repoJson = webClient.execute(client -> client.get()
                     .uri("/repos/" + owner + "/" + repo)
                     .header("Accept", "application/vnd.github+json")
                     .retrieve()
-                    .bodyToMono(String.class)
-                    .block();
+                    .bodyToMono(String.class));
             if (repoJson != null) {
                 JsonNode node = mapper.readTree(repoJson);
                 String fullName = node.path("full_name").asText(null);

@@ -3,6 +3,7 @@ package com.jvuln.collector;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.jvuln.llm.util.HttpUtil;
 import com.jvuln.store.PocExpCredentialsService;
 import com.jvuln.util.BoundedInput;
 import com.jvuln.util.ReferenceFiles;
@@ -11,16 +12,12 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.buffer.DataBufferLimitException;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.client.WebClient;
-import reactor.netty.http.client.HttpClient;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.Locale;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -35,28 +32,25 @@ class MineruUrlExtractor {
     private final String fallbackToken;
     private final PocExpCredentialsService credentialsService;
     private final ObjectMapper mapper;
-    private final WebClient client;
+    private final HttpUtil.Client client;
     private final PublicUrlPolicy urlPolicy;
 
     @Autowired
     MineruUrlExtractor(@Value("${jvuln.mineru.api-token:}") String token,
-                       ObjectMapper mapper, PocExpCredentialsService credentialsService) {
+                       ObjectMapper mapper, PocExpCredentialsService credentialsService, HttpUtil http) {
         this.fallbackToken = token == null ? "" : token.trim();
         this.credentialsService = credentialsService;
         this.mapper = mapper;
         this.urlPolicy = new PublicUrlPolicy();
-        this.client = WebClient.builder()
+        this.client = http.client(builder -> builder
                 .baseUrl("https://mineru.net")
-                .clientConnector(new ReactorClientHttpConnector(
-                        HttpClient.create().responseTimeout(Duration.ofSeconds(45))))
                 .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(MAX_ZIP_BYTES))
                 .filter(RequestLogContext.webRequestFilter())
-                .defaultHeader("User-Agent", "JVuln-Platform/1.0")
-                .build();
+                .defaultHeader("User-Agent", "JVuln-Platform/1.0"));
     }
 
     MineruUrlExtractor(String token, ObjectMapper mapper) {
-        this(token, mapper, null);
+        this(token, mapper, null, HttpUtil.defaults());
     }
 
     boolean isConfigured() {
@@ -83,12 +77,11 @@ class MineruUrlExtractor {
         ObjectNode body = mapper.createObjectNode();
         body.put("url", url);
         body.put("model_version", modelVersion(url));
-        JsonNode response = client.post().uri("/api/v4/extract/task")
+        JsonNode response = client.executeOnce(web -> web.post().uri("/api/v4/extract/task")
                 .header("Authorization", "Bearer " + apiToken)
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(body)
-                .retrieve().bodyToMono(JsonNode.class)
-                .block(Duration.ofSeconds(50));
+                .retrieve().bodyToMono(JsonNode.class));
         if (response == null || response.path("code").asInt(-1) != 0) {
             throw new IOException("MinerU rejected URL extraction: "
                     + (response == null ? "empty response" : response.path("msg").asText("unknown error")));
@@ -101,10 +94,9 @@ class MineruUrlExtractor {
     private JsonNode poll(String taskId, String apiToken) throws Exception {
         for (int attempt = 0; attempt < MAX_POLLS; attempt++) {
             Thread.sleep(POLL_INTERVAL_MS);
-            JsonNode response = client.get().uri("/api/v4/extract/task/{taskId}", taskId)
+            JsonNode response = client.execute(web -> web.get().uri("/api/v4/extract/task/{taskId}", taskId)
                     .header("Authorization", "Bearer " + apiToken)
-                    .retrieve().bodyToMono(JsonNode.class)
-                    .block(Duration.ofSeconds(50));
+                    .retrieve().bodyToMono(JsonNode.class));
             if (response == null || response.path("code").asInt(-1) != 0) {
                 throw new IOException("MinerU task polling failed: "
                         + (response == null ? "empty response" : response.path("msg").asText("unknown error")));
@@ -121,8 +113,7 @@ class MineruUrlExtractor {
 
     private byte[] downloadZip(String url) throws Exception {
         try {
-            byte[] zip = client.get().uri(url).retrieve().bodyToMono(byte[].class)
-                    .block(Duration.ofSeconds(90));
+            byte[] zip = client.execute(web -> web.get().uri(url).retrieve().bodyToMono(byte[].class));
             if (zip == null || zip.length == 0) throw new IOException("MinerU result archive is empty");
             if (zip.length > MAX_ZIP_BYTES) throw new IOException("MinerU result archive is too large");
             return zip;

@@ -10,20 +10,15 @@ import com.jvuln.llm.util.HttpUtil;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.client.WebClient;
-import reactor.netty.http.client.HttpClient;
 
 import java.net.URI;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import static com.jvuln.util.ValueUtils.errorMessage;
@@ -35,35 +30,28 @@ class TavilyPocSearcher {
     private static final int MAX_RESULTS = 5;
     private final String fallbackApiKey;
     private final PocExpCredentialsService credentialsService;
-    private final WebClient client;
+    private final HttpUtil.Client client;
     private final ObjectMapper mapper;
 
     @Autowired
     TavilyPocSearcher(@Value("${jvuln.tavily.api-key:}") String apiKey,
-                      ObjectMapper mapper, PocExpCredentialsService credentialsService) {
-        this(apiKey, mapper, credentialsService, createClient());
+                      ObjectMapper mapper, PocExpCredentialsService credentialsService, HttpUtil http) {
+        this(apiKey, mapper, credentialsService, http.client(builder -> builder
+                .baseUrl("https://api.tavily.com")
+                .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(2 * 1024 * 1024))
+                .defaultHeader("User-Agent", "JVuln-Platform/1.0")));
     }
 
     TavilyPocSearcher(String apiKey, ObjectMapper mapper,
-                      PocExpCredentialsService credentialsService, WebClient client) {
+                      PocExpCredentialsService credentialsService, HttpUtil.Client client) {
         this.fallbackApiKey = apiKey == null ? "" : apiKey.trim();
         this.credentialsService = credentialsService;
         this.mapper = mapper;
         this.client = client;
     }
 
-    private static WebClient createClient() {
-        return WebClient.builder()
-                .baseUrl("https://api.tavily.com")
-                .clientConnector(new ReactorClientHttpConnector(
-                        HttpClient.create().responseTimeout(Duration.ofSeconds(35))))
-                .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(2 * 1024 * 1024))
-                .defaultHeader("User-Agent", "JVuln-Platform/1.0")
-                .build();
-    }
-
     TavilyPocSearcher(String apiKey, ObjectMapper mapper) {
-        this(apiKey, mapper, null);
+        this(apiKey, mapper, null, HttpUtil.defaults());
     }
 
     boolean isConfigured() {
@@ -86,26 +74,21 @@ class TavilyPocSearcher {
         request.put("include_images", false);
 
         AtomicInteger attempts = new AtomicInteger();
-        AtomicReference<Throwable> lastError = new AtomicReference<>();
         try {
-            JsonNode response = HttpUtil.executeWithRetry(
+            JsonNode response = client.execute(
                     webClient -> webClient.post().uri("/search")
                             .contentType(MediaType.APPLICATION_JSON)
                             .bodyValue(request)
-                            .retrieve().bodyToMono(JsonNode.class)
-                            .timeout(Duration.ofSeconds(40))
-                            .doOnSubscribe(subscription -> {
-                                int attempt = attempts.incrementAndGet();
-                                progress.accept(attempt == 1 ? "Tavily PoC/EXP search started"
-                                        : "Tavily PoC/EXP search retry " + (attempt - 1) + "/3");
-                            })
-                            .doOnError(lastError::set),
-                    client, "Tavily PoC/EXP search for " + cveId).block();
+                            .retrieve().bodyToMono(JsonNode.class),
+                    (attempt, maxRetries) -> {
+                        attempts.set(attempt);
+                        progress.accept(attempt == 1 ? "Tavily PoC/EXP search started"
+                                : "Tavily PoC/EXP search retry " + (attempt - 1) + "/" + maxRetries);
+                    });
             return PocExpSearchResult.completed(parseResults(response), attempts.get());
         } catch (RuntimeException error) {
             if (Thread.currentThread().isInterrupted()) throw error;
-            Throwable failure = lastError.get() == null ? error : lastError.get();
-            String message = errorMessage(failure, 500).replace(currentApiKey, "[redacted]");
+            String message = errorMessage(error, 500).replace(currentApiKey, "[redacted]");
             return PocExpSearchResult.failed(attempts.get(), message);
         }
     }

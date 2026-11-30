@@ -2,16 +2,13 @@ package com.jvuln.patcher.strategy;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jvuln.llm.util.HttpUtil;
 import com.jvuln.util.RequestLogContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.client.WebClient;
-import reactor.netty.http.client.HttpClient;
 
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -30,21 +27,20 @@ public class GhsaCommitStrategy implements LocateStrategy {
     private static final Pattern COMMIT_PAT = Pattern.compile(
             "github\\.com/([^/]+)/([^/]+)/commit/([a-f0-9]{7,40})");
 
-    private final WebClient webClient;
+    private final HttpUtil.Client webClient;
     private final ObjectMapper mapper = new ObjectMapper();
 
-    public GhsaCommitStrategy(@Value("${jvuln.github.token:}") String token) {
-        HttpClient httpClient = HttpClient.create().responseTimeout(Duration.ofSeconds(30));
-        WebClient.Builder builder = WebClient.builder()
-                .baseUrl("https://api.github.com")
-                .clientConnector(new ReactorClientHttpConnector(httpClient))
-                .codecs(c -> c.defaultCodecs().maxInMemorySize(5 * 1024 * 1024))
-                .filter(RequestLogContext.webRequestFilter())
-                .defaultHeader("User-Agent", "JVuln-Platform/1.0");
-        if (token != null && !token.trim().isEmpty()) {
-            builder.defaultHeader("Authorization", "Bearer " + token);
-        }
-        this.webClient = builder.build();
+    public GhsaCommitStrategy(@Value("${jvuln.github.token:}") String token, HttpUtil http) {
+        this.webClient = http.client(builder -> {
+            builder
+                    .baseUrl("https://api.github.com")
+                    .codecs(c -> c.defaultCodecs().maxInMemorySize(5 * 1024 * 1024))
+                    .filter(RequestLogContext.webRequestFilter())
+                    .defaultHeader("User-Agent", "JVuln-Platform/1.0");
+            if (token != null && !token.trim().isEmpty()) {
+                builder.defaultHeader("Authorization", "Bearer " + token);
+            }
+        });
     }
 
     @Override
@@ -58,12 +54,11 @@ public class GhsaCommitStrategy implements LocateStrategy {
             throws Exception {
         log.info("GhsaCommitStrategy: querying GHSA for {}", cveId);
 
-        String raw = webClient.get()
+        String raw = webClient.execute(client -> client.get()
                 .uri("/advisories?cve_id=" + cveId)
                 .header("Accept", "application/vnd.github+json")
                 .retrieve()
-                .bodyToMono(String.class)
-                .block();
+                .bodyToMono(String.class));
 
         if (raw == null) return Optional.empty();
         JsonNode advisories = mapper.readTree(raw);
@@ -84,12 +79,11 @@ public class GhsaCommitStrategy implements LocateStrategy {
             String hash  = m.group(3);
 
             try {
-                String diff = webClient.get()
+                String diff = webClient.execute(client -> client.get()
                         .uri("/repos/" + owner + "/" + repo + "/commits/" + hash)
                         .header("Accept", "application/vnd.github.diff")
                         .retrieve()
-                        .bodyToMono(String.class)
-                        .block();
+                        .bodyToMono(String.class));
 
                 if (diff != null && diff.contains("diff --git")) {
                     log.info("GhsaCommitStrategy: got diff for {}, size={}c", hash, diff.length());

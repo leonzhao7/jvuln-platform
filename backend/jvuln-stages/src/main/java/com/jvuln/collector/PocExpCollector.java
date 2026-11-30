@@ -1,11 +1,14 @@
 package com.jvuln.collector;
 
+import com.jvuln.store.model.EvidenceResult;
 import com.jvuln.store.model.PocExpFinding;
 import com.jvuln.store.model.PocExpSearchResult;
+import com.jvuln.util.ReferenceFiles;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -13,6 +16,7 @@ import java.util.function.Consumer;
 
 import static com.jvuln.util.ValueUtils.errorMessage;
 import static com.jvuln.util.ValueUtils.limit;
+import static com.jvuln.util.ValueUtils.rethrowIfInterrupted;
 
 @Component
 class PocExpCollector {
@@ -24,12 +28,14 @@ class PocExpCollector {
     private final TavilyPocSearcher searcher;
     private final GitHubProjectDownloader githubDownloader;
     private final MineruUrlExtractor mineruExtractor;
+    private final EvidencePageFetcher pageFetcher;
 
     PocExpCollector(TavilyPocSearcher searcher, GitHubProjectDownloader githubDownloader,
-                    MineruUrlExtractor mineruExtractor) {
+                    MineruUrlExtractor mineruExtractor, EvidencePageFetcher pageFetcher) {
         this.searcher = searcher;
         this.githubDownloader = githubDownloader;
         this.mineruExtractor = mineruExtractor;
+        this.pageFetcher = pageFetcher;
     }
 
     PocExpSearchResult collect(String cveId, Path cveRoot, Consumer<String> progress) {
@@ -41,7 +47,7 @@ class PocExpCollector {
         try {
             search = searcher.search(cveId, progress);
         } catch (Exception e) {
-            if (Thread.currentThread().isInterrupted()) throw new IllegalStateException("PoC/EXP search cancelled", e);
+            rethrowIfInterrupted(e, "PoC/EXP search cancelled");
             log.warn("Tavily PoC/EXP search failed for {}: {}", cveId, errorMessage(e, 300));
             progress.accept("Tavily PoC/EXP search failed: " + errorMessage(e, 200));
             return PocExpSearchResult.failed(0, errorMessage(e, 500));
@@ -77,11 +83,23 @@ class PocExpCollector {
                 return finding.withRepository("DOWNLOADED", downloaded.repositoryPath,
                         downloaded.manifestPath, preview(downloaded.manifest, MAX_EMBEDDED_MANIFEST), "");
             }
+            return extractPage(finding, cveRoot, progress);
+        } catch (Exception e) {
+            rethrowIfInterrupted(e, "PoC/EXP reference retrieval cancelled");
+            String message = limit(errorMessage(e, 500), 500);
+            log.warn("Could not retrieve PoC/EXP material from {}: {}", finding.getUrl(), message);
+            progress.accept("PoC/EXP reference retrieval failed for " + finding.getUrl()
+                    + ": " + limit(message, 200));
+            return finding.withMaterial("FAILED", "", "", "", message);
+        }
+    }
+
+    private PocExpFinding extractPage(PocExpFinding finding, Path cveRoot,
+                                      Consumer<String> progress) throws Exception {
+        String extractionError;
+        try {
             if (!mineruExtractor.isConfigured()) {
-                progress.accept("MinerU URL extraction skipped for " + finding.getUrl()
-                        + ": configure credentials in Settings or MINERU_API_TOKEN");
-                return finding.withMaterial("MINERU_NOT_CONFIGURED", "", "", "",
-                        "MinerU API token is not configured");
+                throw new IllegalStateException("MinerU API token is not configured");
             }
             MineruUrlExtractor.ExtractionResult extracted = mineruExtractor.extract(
                     finding.getUrl(), finding.getTitle(), cveRoot);
@@ -89,12 +107,25 @@ class PocExpCollector {
             return finding.withExtraction("EXTRACTED", extracted.contentPath,
                     preview(extracted.markdown, MAX_EMBEDDED_CONTENT), "");
         } catch (Exception e) {
-            String message = limit(errorMessage(e, 500), 500);
-            log.warn("Could not retrieve PoC/EXP material from {}: {}", finding.getUrl(), message);
-            progress.accept("PoC/EXP reference retrieval failed for " + finding.getUrl()
-                    + ": " + limit(message, 200));
-            return finding.withMaterial("FAILED", "", "", "", message);
+            rethrowIfInterrupted(e, "PoC/EXP reference retrieval cancelled");
+            extractionError = errorMessage(e, 500);
+            log.warn("MinerU could not extract {}; downloading the full page: {}",
+                    finding.getUrl(), extractionError);
+            progress.accept("MinerU unavailable for " + finding.getUrl() + ": "
+                    + limit(extractionError, 200) + "; downloading the full page directly");
         }
+
+        EvidencePageFetcher.FetchOutcome fetched = pageFetcher.fetchFullPage(finding.getUrl());
+        rethrowIfInterrupted(null, "PoC/EXP reference retrieval cancelled");
+        if (fetched.getStatus() != EvidenceResult.FetchStatus.SUCCESS) {
+            throw new IOException(limit(extractionError, 200) + "; full-page download failed: "
+                    + limit(fetched.getErrorMessage(), 200));
+        }
+        String contentPath = ReferenceFiles.writeFullPage(cveRoot, finding.getUrl(), finding.getTitle(),
+                fetched.getExcerpt(), fetched.getSource(), fetched.getContentType());
+        progress.accept("Downloaded full PoC/EXP page: " + finding.getTitle());
+        return finding.withExtraction("FETCHED", contentPath,
+                preview(fetched.getExcerpt(), MAX_EMBEDDED_CONTENT), "");
     }
 
     private String preview(String value, int maxLength) {

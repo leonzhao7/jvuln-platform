@@ -63,6 +63,21 @@ public class DataExtractor {
         return facts.isMissingNode() ? "{}" : mapper.writeValueAsString(facts);
     }
 
+    public String extractExecutionEvidence(Object data) throws Exception {
+        ObjectNode out = mapper.createObjectNode();
+        if (data == null) {
+            out.put("pocStatus", "unverified");
+            out.put("reason", "No Stage 4 execution verification is available.");
+        } else {
+            JsonNode root = mapper.valueToTree(data);
+            for (String field : new String[]{"status", "pocStatus", "verificationStatus", "failureReason",
+                    "verificationSummary", "verification", "verificationPlan", "validation"}) {
+                copyField(root, out, field);
+            }
+        }
+        return mapper.writeValueAsString(out);
+    }
+
     /**
      * 提取触发链信息
      *

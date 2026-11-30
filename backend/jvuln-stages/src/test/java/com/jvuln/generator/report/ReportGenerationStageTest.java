@@ -28,6 +28,7 @@ class ReportGenerationStageTest {
 
     @TempDir
     Path tempDir;
+    private LlmRequest lastRequest;
 
     private ObjectMapper mapper() {
         return new ObjectMapper();
@@ -50,6 +51,7 @@ class ReportGenerationStageTest {
         return new LlmClient() {
             @Override
             public LlmResponse chat(LlmRequest request) {
+                lastRequest = request;
                 return new LlmResponse(content, 0, 0, "test", "stop");
             }
 
@@ -98,6 +100,35 @@ class ReportGenerationStageTest {
                 (com.fasterxml.jackson.databind.JsonNode) result.getData();
         assertEquals("这是一个位于示例组件的远程代码执行漏洞，攻击者可借此执行任意代码。",
                 data.path("description").asText());
+    }
+
+    @Test
+    void reportReceivesObservedVerificationAndTheActualStageTwoDiff() throws Exception {
+        WorkspaceManager workspace = seededWorkspace();
+        Map<String, Object> stage2 = new HashMap<>();
+        stage2.put("rawDiff", "actual-stage-two-diff");
+        workspace.writeStageData(CVE, 2, stage2);
+        Map<String, Object> stage4 = new HashMap<>();
+        stage4.put("pocStatus", "unverified");
+        stage4.put("verificationSummary", "No exploit requests were actually executed.");
+        Map<String, Object> validation = new HashMap<>();
+        validation.put("pocVerified", false);
+        validation.put("pocExitCode", 0);
+        validation.put("pocSteps", java.util.Collections.emptyList());
+        stage4.put("validation", validation);
+        workspace.writeStageData(CVE, 4, stage4);
+        PipelineContext ctx = new PipelineContext(CVE, workspace.getCvePath(CVE),
+                fixedLlm("# Report\nPoC remains unverified."), workspace);
+
+        assertTrue(stage().execute(ctx).isSuccess());
+
+        String prompt = lastRequest.getMessages().get(0).getTextContent();
+        assertTrue(prompt.contains("actual-stage-two-diff"));
+        assertTrue(prompt.contains("No exploit requests were actually executed."));
+        assertTrue(prompt.contains("\"pocVerified\":false"));
+        assertTrue(prompt.contains("\"pocSteps\":[]"));
+        assertTrue(prompt.contains("不得补写未观测到的 POST 请求"));
+        assertFalse(prompt.contains("已实际构建并复现验证"));
     }
 
     @Test

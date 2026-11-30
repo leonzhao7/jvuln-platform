@@ -70,7 +70,7 @@ class AttemptMemoryManager {
         // Do NOT restore executionPlan — Agent must always create a fresh plan
         // based on the current CVE context. Prior plans may be stale or wrong.
         ctx.lastValidation = memory.lastValidation;
-        ctx.verificationReview = memory.lastReview;
+        ctx.invalidateVerification();
         ctx.sessionSummary = memory.sessionSummary == null ? "" : memory.sessionSummary;
         restoreToolRuns(ctx.buildHistory, memory.buildHistory);
         restoreToolRuns(ctx.startupHistory, memory.startupHistory);

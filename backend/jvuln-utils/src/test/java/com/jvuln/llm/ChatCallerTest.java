@@ -3,6 +3,7 @@ package com.jvuln.llm;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jvuln.llm.impl.LlmConfigProvider;
+import com.jvuln.llm.util.HttpUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,7 +37,7 @@ class ChatCallerTest {
                 + "\"finish_reason\":\"tool_calls\"}],"
                 + "\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":5}}");
 
-        ChatCaller caller = new ChatCaller(config(), mapper, new LlmAuditLogger(), 300000);
+        ChatCaller caller = new ChatCaller(config(), mapper, new LlmAuditLogger(), HttpUtil.defaults());
         LlmResponse response = caller.chat(agentCall());
 
         assertEquals("/v1/chat/completions", server.getLastPath());
@@ -74,7 +75,7 @@ class ChatCallerTest {
                 + "data: {\"choices\":[{\"delta\":{\"content\":\"lo\"}}]}\n\n"
                 + "data: [DONE]\n\n");
 
-        ChatCaller caller = new ChatCaller(config(), mapper, new LlmAuditLogger(), 300000);
+        ChatCaller caller = new ChatCaller(config(), mapper, new LlmAuditLogger(), HttpUtil.defaults());
         List<String> chunks = caller.chatStream(agentCall()).collectList().block();
 
         assertEquals(java.util.Arrays.asList("hel", "lo"), chunks);

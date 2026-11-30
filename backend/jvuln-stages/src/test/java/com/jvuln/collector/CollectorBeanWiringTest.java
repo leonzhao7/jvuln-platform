@@ -11,6 +11,7 @@ import org.springframework.context.annotation.Configuration;
 import reactor.core.publisher.Flux;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.mockito.Mockito.mock;
 
 class CollectorBeanWiringTest {
 
@@ -23,6 +24,21 @@ class CollectorBeanWiringTest {
             context.refresh();
 
             assertNotNull(context.getBean(ArticleClassifier.class));
+        }
+    }
+
+    @Test
+    void springInjectsTheFullPageFetcherIntoPocExpCollector() {
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+            context.registerBean(TavilyPocSearcher.class, () -> mock(TavilyPocSearcher.class));
+            context.registerBean(GitHubProjectDownloader.class, () -> mock(GitHubProjectDownloader.class));
+            context.registerBean(MineruUrlExtractor.class, () -> mock(MineruUrlExtractor.class));
+            context.registerBean(EvidencePageFetcher.class, () -> mock(EvidencePageFetcher.class));
+            context.register(PocExpCollector.class);
+
+            context.refresh();
+
+            assertNotNull(context.getBean(PocExpCollector.class));
         }
     }
 

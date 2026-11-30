@@ -1207,6 +1207,7 @@
 }
 .jv-connection-row .jv-test-label { margin: 0; }
 .jv-connection-actions { display: flex; justify-content: flex-end; margin-top: 16px; }
+.jv-connection-note { margin: 12px 0 0; color: var(--ink-2); font-size: 13px; line-height: 1.6; }
 .jv-credential-description { max-width: 860px; margin: 0 0 20px; color: var(--ink-2); font-size: 13px; line-height: 1.6; }
 .jv-credential-label { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
 .jv-credential-clear { margin-top: 8px; }

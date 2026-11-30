@@ -82,11 +82,19 @@ npm run dev
 
 Stage 1 可使用 Tavily 搜索 CVE 对应的公开 PoC/EXP。GitHub 项目会下载默认分支的完整文件快照到 `references/poc-repositories/`；其他公开 URL 会提交给 MinerU 提取，并将 Markdown 保存到 `references/poc-exp/`。Stage 4 会优先参考这些材料。
 
-Tavily 搜索遇到超时、网络异常或 HTTP 408/429/5xx 时，最多自动重试 3 次（共 4 次请求），采用指数退避；凭据错误等其他 HTTP 4xx 不重试。界面会显示最终失败原因和实际请求次数，并区分「搜索成功但无结果」与「未配置凭据」。搜索失败不影响 Stage 1 收集其他情报，之后可从 Stage 1 重新运行。
+MinerU 拒绝提取、处理失败或未配置时，程序会自动直接下载网页全文，保存完整 HTML/文本原文及保留代码换行的正文到 `references/poc-exp/`，界面显示「网页全文已保存」。单页下载上限为 8 MiB，超过上限会报错，不会保存截断内容。Stage 1 只嵌入正文预览；Stage 4 可通过 `contentPath` 读取完整正文，文件头同时提供原文路径。若直接下载也失败，会记录 MinerU 和下载的失败原因。
+
+Tavily 搜索遇到超时、网络异常或 HTTP 408/429/5xx 时，按「HTTP 连接」中的重试次数自动重试，采用指数退避；凭据错误等其他 HTTP 4xx 不重试。界面会显示最终失败原因和实际请求次数，并区分「搜索成功但无结果」与「未配置凭据」。搜索失败不影响 Stage 1 收集其他情报，之后可从 Stage 1 重新运行。
 
 在设置页的「PoC/EXP 服务凭据」中保存 Tavily API Key 和 MinerU API Token，即可启用搜索和网页提取，保存后用于后续请求，无需重启。页面配置优先于环境变量 `TAVILY_API_KEY` 和 `MINERU_API_TOKEN`；输入留空会保留当前凭据，勾选清除后移除页面配置并回退到环境变量（如有）。接口只返回配置状态和来源，不返回凭据原文。
 
-GitHub 公开项目无需令牌即可下载；可设置 `GITHUB_TOKEN` 提高 API 限额。单个项目归档默认上限为 128 MiB，可通过 `POC_EXP_GITHUB_MAX_ARCHIVE_BYTES` 调整。未配置 Tavily 时会跳过搜索；未配置 MinerU 时仍保存搜索摘要，但跳过非 GitHub 页面的正文提取。
+GitHub 公开项目无需令牌即可下载；可设置 `GITHUB_TOKEN` 提高 API 限额。单个项目归档默认上限为 128 MiB，可通过 `POC_EXP_GITHUB_MAX_ARCHIVE_BYTES` 调整。未配置 Tavily 时会跳过搜索；未配置 MinerU 时仍会直接下载非 GitHub 网页的全文。
+
+### HTTP 超时和重试
+
+在设置页的「代理」面板填写代理类型、主机和端口。「HTTP 连接」和「大模型连接」分别配置是否使用该代理、连接超时、读取超时和重试次数。保存后用于新请求，无需重启。默认重试 3 次（最多 4 次请求），可设为 0 关闭。网络错误、超时及 HTTP 408、429、5xx 会触发退避重试。创建任务等可能产生重复副作用的请求只发送一次；LLM 流已经开始输出后中断时不会重放。
+
+浏览器的只读 API 和进度连接沿用「HTTP 连接」的重试次数。浏览器 API 超时由后端的 `BROWSER_HTTP_TIMEOUT_MS` 配置（默认 300000 ms）；进度流只在建立连接时使用该超时。
 
 ## 前端界面与本地化
 
@@ -202,10 +210,11 @@ backend/workspace/CVE-xxxx-xxxxx/
    - 第 4 阶段成功后，由第 5 阶段写入 `report/report.md`。
 
 **当前关键特性：**
-- 80 轮硬上限，但目标是尽量少轮数完成。
+- 40 轮硬上限，但目标是尽量少轮数完成。
 - 保留 `4_memory.json` 记录失败上下文，重跑时作为上下文提示，不直接恢复旧控制流。
 - 启动前会清理同一 workspace 的残留 demo 进程，并诊断 `18080` 端口占用，避免把环境问题误当成代码问题。
-- 后端验证通过时，以后端证据为准；reviewer 即使返回 `unverified`，也不会再阻止完成。
+- PoC 执行检查要求退出码为 0，并实际输出完整的启动、请求、响应和效果验证步骤。空脚本、只有标记没有正文、命令失败或证据被截断时，均保持未验证。
+- `pocExecutionOk` 只表示执行证据完整，`pocVerified` 还要求独立审查确认 CVE 的实际效果。审查否决后重新开放修复；每次 `finish` 都重新执行验证，旧记录和 agent 自报成功不能绕过检查。人工上传也使用相同的执行与审查要求。
 
 **版本解析：**
 - Spring Boot 托管依赖（如 `tomcat-embed-core`）→ 覆盖版本属性（如 `<tomcat.version>9.0.98</tomcat.version>`）

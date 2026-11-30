@@ -29,10 +29,15 @@ public class ManualVulnDemoValidator {
 
     private final ValidationEngine validationEngine;
     private final AgentToolExecutor toolExecutor;
+    private final ReviewEngine reviewEngine;
+    private final StageDataExtractor dataExtractor;
 
-    public ManualVulnDemoValidator(ValidationEngine validationEngine, AgentToolExecutor toolExecutor) {
+    public ManualVulnDemoValidator(ValidationEngine validationEngine, AgentToolExecutor toolExecutor,
+                                   ReviewEngine reviewEngine, StageDataExtractor dataExtractor) {
         this.validationEngine = validationEngine;
         this.toolExecutor = toolExecutor;
+        this.reviewEngine = reviewEngine;
+        this.dataExtractor = dataExtractor;
     }
 
     /** 验证结果：是否成功，Stage 4 输出结构，以及失败原因。 */
@@ -80,12 +85,14 @@ public class ManualVulnDemoValidator {
         try {
             ctx.reportProgress("Manual upload: running validation (compile -> startup -> poc)");
             ValidationResult validation = validationEngine.validateArtifacts(agentCtx, "full");
-            agentCtx.lastValidation = validation;
+            agentCtx.recordValidation(validation);
+            ctx.reportProgress("Manual upload: reviewing CVE-specific execution evidence");
+            agentCtx.recordReview(reviewUploadedArtifacts(ctx, agentCtx));
 
             Map<String, Object> output = agentCtx.buildOutput();
             output.put("source", "manual-upload");
 
-            String failureReason = deriveFailureReason(validation);
+            String failureReason = deriveFailureReason(validation, agentCtx.verificationReview);
             if (failureReason != null) {
                 output.put("failureReason", failureReason);
                 return new Result(false, output, failureReason);
@@ -96,7 +103,32 @@ public class ManualVulnDemoValidator {
         }
     }
 
-    private String deriveFailureReason(ValidationResult v) {
+    private VerificationReview reviewUploadedArtifacts(PipelineContext ctx, AgentContext agentCtx) {
+        if (!agentCtx.lastValidation.executionReady()) {
+            return VerificationReview.executionFailure(agentCtx.lastValidation);
+        }
+        try {
+            Object intelligence = ctx.getWorkspaceManager().readStageData(ctx.getCveId(), 1, Object.class);
+            Object patch = ctx.getWorkspaceManager().readStageData(ctx.getCveId(), 2, Object.class);
+            Object analysis = ctx.getWorkspaceManager().readStageData(ctx.getCveId(), 3, Object.class);
+            if (intelligence == null || patch == null || analysis == null) {
+                return VerificationReview.fallback(agentCtx.lastValidation);
+            }
+            String artifact = dataExtractor.extractArtifact(intelligence);
+            String triggerChain = dataExtractor.extractTriggerChain(analysis);
+            String rootCause = dataExtractor.extractRootCause(analysis);
+            agentCtx.verificationPlan = VerificationPlan.fallback(artifact, triggerChain, rootCause);
+            return reviewEngine.reviewGeneratedArtifacts(ctx, agentCtx, null,
+                    dataExtractor.trimIntelligence(intelligence), dataExtractor.extractReferenceAnalysis(intelligence),
+                    dataExtractor.extractPocExpFindings(intelligence), dataExtractor.extractVulnerabilityFacts(patch),
+                    triggerChain, rootCause, dataExtractor.extractDiff(ctx, patch, 4000), artifact);
+        } catch (Exception e) {
+            log.warn("Manual upload verification review unavailable: {}", e.getMessage());
+            return VerificationReview.fallback(agentCtx.lastValidation);
+        }
+    }
+
+    private String deriveFailureReason(ValidationResult v, VerificationReview review) {
         if (!v.compileOk) {
             return "Uploaded vuln-demo build failed"
                     + (v.compileMessage == null || v.compileMessage.trim().isEmpty()
@@ -109,8 +141,7 @@ public class ManualVulnDemoValidator {
         }
         if (!v.pocVerified) {
             return "PoC verification failed"
-                    + (v.pocMessage == null || v.pocMessage.trim().isEmpty()
-                    ? ": exploit.sh did not exit 0." : ": " + v.pocMessage);
+                    + ": " + (review == null ? "CVE-specific exploitation has not been independently verified." : review.reason);
         }
         return null;
     }

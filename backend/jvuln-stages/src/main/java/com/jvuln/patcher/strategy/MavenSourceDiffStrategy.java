@@ -2,13 +2,11 @@ package com.jvuln.patcher.strategy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.jvuln.llm.util.HttpUtil;
 import com.jvuln.util.RequestLogContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.client.WebClient;
-import reactor.netty.http.client.HttpClient;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -18,7 +16,6 @@ import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.time.Duration;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -56,17 +53,14 @@ public class MavenSourceDiffStrategy implements LocateStrategy {
                               "com.baomidou:mybatis-plus-core"));
     }
 
-    private final WebClient webClient;
+    private final HttpUtil.Client webClient;
     private final ObjectMapper mapper = new ObjectMapper();
 
-    public MavenSourceDiffStrategy() {
-        HttpClient httpClient = HttpClient.create().responseTimeout(Duration.ofSeconds(60));
-        this.webClient = WebClient.builder()
-                .clientConnector(new ReactorClientHttpConnector(httpClient))
+    public MavenSourceDiffStrategy(HttpUtil http) {
+        this.webClient = http.client(builder -> builder
                 .codecs(c -> c.defaultCodecs().maxInMemorySize(30 * 1024 * 1024))
                 .filter(RequestLogContext.webRequestFilter())
-                .defaultHeader("User-Agent", "JVuln-Platform/1.0")
-                .build();
+                .defaultHeader("User-Agent", "JVuln-Platform/1.0"));
     }
 
     @Override
@@ -179,7 +173,7 @@ public class MavenSourceDiffStrategy implements LocateStrategy {
 
     private boolean urlExists(String url) {
         try {
-            String head = webClient.head().uri(url).retrieve().toBodilessEntity().block()
+            String head = webClient.execute(client -> client.head().uri(url).retrieve().toBodilessEntity())
                     .getStatusCode().is2xxSuccessful() ? "ok" : "fail";
             return "ok".equals(head);
         } catch (Exception e) {
@@ -192,8 +186,8 @@ public class MavenSourceDiffStrategy implements LocateStrategy {
         try {
             // Download JAR
             try (OutputStream os = new FileOutputStream(tmp)) {
-                byte[] bytes = webClient.get().uri(jarUrl)
-                        .retrieve().bodyToMono(byte[].class).block();
+                byte[] bytes = webClient.execute(client -> client.get().uri(jarUrl)
+                        .retrieve().bodyToMono(byte[].class));
                 if (bytes != null) os.write(bytes);
             }
             // Extract only .java files
@@ -358,8 +352,8 @@ public class MavenSourceDiffStrategy implements LocateStrategy {
         try {
             String groupPath = groupId.replace('.', '/');
             String metaUrl = CENTRAL + "/" + groupPath + "/" + artifactId + "/maven-metadata.xml";
-            String xml = webClient.get().uri(metaUrl)
-                    .retrieve().bodyToMono(String.class).block();
+            String xml = webClient.execute(client -> client.get().uri(metaUrl)
+                    .retrieve().bodyToMono(String.class));
             if (xml != null) {
                 List<String> versions = parseVersionsFromMetadata(xml);
                 int idx = versions.indexOf(fixedVersion);
@@ -408,8 +402,8 @@ public class MavenSourceDiffStrategy implements LocateStrategy {
         try {
             String groupPath = groupId.replace('.', '/');
             String metaUrl = CENTRAL + "/" + groupPath + "/" + artifactId + "/maven-metadata.xml";
-            String xml = webClient.get().uri(metaUrl)
-                    .retrieve().bodyToMono(String.class).block();
+            String xml = webClient.execute(client -> client.get().uri(metaUrl)
+                    .retrieve().bodyToMono(String.class));
             if (xml != null) {
                 List<String> versions = parseVersionsFromMetadata(xml);
                 int idx = versions.indexOf(lastAffected);
@@ -440,11 +434,10 @@ public class MavenSourceDiffStrategy implements LocateStrategy {
                     .build()
                     .encode()
                     .toUri();
-            String json = webClient.get()
+            String json = webClient.execute(client -> client.get()
                     .uri(searchUri)
                     .retrieve()
-                    .bodyToMono(String.class)
-                    .block();
+                    .bodyToMono(String.class));
             if (json == null || json.isEmpty()) {
                 return null;
             }

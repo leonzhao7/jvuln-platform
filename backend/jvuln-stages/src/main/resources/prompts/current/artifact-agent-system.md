@@ -73,9 +73,10 @@ Marker syntax (one per line, at column 0):
 
 Rules:
 - Emit steps in chronological order. Multi-step exploits need a `request`/`response` pair for each request.
-- At minimum emit `startup`, one `request`, and one `response`.
+- At minimum emit `startup`, one `request`/`response` pair, and a final `verify` step showing the observed CVE-specific effect. Each marker needs a label and a nonempty evidence body; marker headers alone fail validation.
 - For HTTP PoCs use `curl -i` so the response shows headers and body. For non-HTTP protocols print the equivalent request payload and observed result.
-- The `exit 0`-on-success contract is unchanged; markers are additive stdout.
+- Exit 0 and complete timeline output establish execution completeness only. Independent review must confirm the actual CVE impact before the backend sets `pocVerified`. Generic success text or echoed synthetic evidence cannot establish exploitation.
+- Emit markers during execution. Markers in comments or uncalled functions do not count. Verify the fresh exploit effect explicitly and exit nonzero when it is absent.
 
 Example:
 ```bash
@@ -91,8 +92,9 @@ echo "##JV-STEP side=server phase=response label=Server response"
 echo "$RESP"
 echo "##JV-STEP side=server phase=verify label=Confirm exploit effect"
 echo "ls -l /tmp/pwned"
-ls -l /tmp/pwned 2>&1 || echo "not found"
-# explicit success check, then exit 0 / non-zero
+ls -l /tmp/pwned 2>&1 || exit 1
+test -f /tmp/pwned || exit 1
+exit 0
 ```
 
 ## Constraints

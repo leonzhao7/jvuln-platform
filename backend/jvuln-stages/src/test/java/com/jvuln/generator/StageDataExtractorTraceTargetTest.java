@@ -3,6 +3,8 @@ package com.jvuln.generator;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -125,9 +127,11 @@ class StageDataExtractorTraceTargetTest {
         assertNull(extractor.resolveVulnerableVersion(node));
     }
 
-    @Test
-    void extractsStageOnePocExpFindingsForStageFourPrompts() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"EXTRACTED", "FETCHED"})
+    void extractsStageOnePocExpFindingsForStageFourPrompts(String status) throws Exception {
         Map<String, Object> finding = new HashMap<>();
+        finding.put("status", status);
         finding.put("url", "https://example.org/poc");
         finding.put("contentPath", "references/poc-exp/poc.md");
         finding.put("extractedContent", "payload and expected response");
@@ -137,6 +141,7 @@ class StageDataExtractorTraceTargetTest {
         JsonNode result = mapper.readTree(extractor.extractPocExpFindings(intelligence));
 
         assertEquals("https://example.org/poc", result.path(0).path("url").asText());
+        assertEquals(status, result.path(0).path("status").asText());
         assertEquals("references/poc-exp/poc.md", result.path(0).path("contentPath").asText());
         assertEquals("payload and expected response",
                 result.path(0).path("extractedContent").asText());

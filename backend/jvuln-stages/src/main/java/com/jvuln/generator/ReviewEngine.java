@@ -1,6 +1,5 @@
 package com.jvuln.generator;
 
-import static com.jvuln.generator.ArtifactGenUtils.singleLine;
 import static com.jvuln.generator.ArtifactGenUtils.truncate;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -26,6 +25,7 @@ class ReviewEngine {
 
     private static final Logger log = LoggerFactory.getLogger(ReviewEngine.class);
     private static final int REVIEW_FILE_SNIPPET = 2000;
+    private static final int REVIEW_POC_SNIPPET = 16000;
     private static final int MAX_REVIEW_REVISIONS = 4;
 
     private final PromptRegistry promptRegistry;
@@ -44,6 +44,11 @@ class ReviewEngine {
                                                 String vulnerabilityFacts,
                                                 String triggerChain, String rootCause, String patchDiff,
                                                 String artifact) {
+        ValidationResult validation = agentCtx.lastValidation;
+        if (validation != null) validation.pocVerified = false;
+        if (validation == null || !validation.executionReady()) {
+            return VerificationReview.executionFailure(validation);
+        }
         try {
             String taskPrompt = promptRegistry.getPrompt("current/artifact-verifier-system");
             String userTemplate = promptRegistry.getPrompt("current/artifact-verifier-user");
@@ -62,28 +67,12 @@ class ReviewEngine {
             String userPrompt = promptRegistry.render(userTemplate, vars);
             LlmResponse response = llmHelper.chatWithRetry(ctx,
                     LlmRequest.reasoning(LlmPromptStage.ARTIFACT_GENERATION, taskPrompt, userPrompt), 2);
-            return reconcileReviewWithBackend(
-                    VerificationReview.fromJson(llmHelper.parseJsonObject(response.getContent())), agentCtx, finishSummary);
+            VerificationReview review = VerificationReview.fromJson(llmHelper.parseJsonObject(response.getContent()));
+            return review;
         } catch (Exception e) {
             log.warn("Verification review failed, using fallback: {}", e.getMessage());
-            return VerificationReview.fallback(finishSummary, agentCtx.deriveCompileStatus(),
-                    agentCtx.deriveStartupStatus(), agentCtx.lastValidation);
+            return VerificationReview.fallback(validation);
         }
-    }
-
-    private VerificationReview reconcileReviewWithBackend(VerificationReview review, AgentContext agentCtx,
-                                                          JsonNode finishSummary) {
-        ValidationResult validation = agentCtx.lastValidation;
-        boolean backendVerified = validation != null
-                && validation.compileOk && validation.startupOk && validation.pocVerified;
-        if (!backendVerified || review == null || "verified".equals(review.pocStatus)) {
-            return review;
-        }
-
-        log.warn("Reviewer returned {} despite backend validation success; using backend verified verdict. reason={}",
-                review.pocStatus, singleLine(review.reason, 300));
-        return VerificationReview.fallback(finishSummary, agentCtx.deriveCompileStatus(),
-                agentCtx.deriveStartupStatus(), validation);
     }
 
     private Map<String, Object> buildVerificationEvidence(AgentContext ctx, JsonNode finishSummary) {
@@ -96,6 +85,7 @@ class ReviewEngine {
         evidence.put("buildHistory", llmHelper.recentHistory(ctx.buildHistory));
         evidence.put("startupHistory", llmHelper.recentHistory(ctx.startupHistory));
         evidence.put("commandHistory", llmHelper.recentHistory(ctx.commandHistory));
+        evidence.put("validation", ctx.lastValidation == null ? Collections.emptyMap() : ctx.lastValidation.toMap());
 
         Map<String, String> snippets = collectKeyFileSnippets(ctx);
         if (!snippets.isEmpty()) {
@@ -115,7 +105,9 @@ class ReviewEngine {
             }
         }
         for (String path : ctx.writtenFiles) {
-            if (path.startsWith("vuln-demo/src/main/java/")) {
+            if (path.startsWith("vuln-demo/src/main/java/")
+                    && !path.equals("vuln-demo/src/main/java/com/jvuln/demo/Application.java")
+                    && !path.equals("vuln-demo/src/main/java/com/jvuln/demo/LabInfoController.java")) {
                 candidates.add(path);
             }
         }
@@ -129,7 +121,11 @@ class ReviewEngine {
             }
             try {
                 String content = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
-                snippets.put(path, truncate(content, REVIEW_FILE_SNIPPET));
+                int limit = "poc/exploit.sh".equals(path) ? REVIEW_POC_SNIPPET : REVIEW_FILE_SNIPPET;
+                snippets.put(path, content.length() > limit
+                        ? "[File snippet truncated; inspect missing code before claiming verification]\n"
+                                + truncate(content, limit)
+                        : content);
             } catch (IOException ignored) {
                 // Ignore unreadable evidence files and continue with the rest.
             }

@@ -86,10 +86,18 @@ class AgentPhaseEngine {
                 fixHint = deriveStartupFixHint(ctx, result);
                 break;
             case POC_FIX:
-                gap = result == null ? "poc_unverified" : derivePocGap(result);
+                gap = result != null && result.executionReady() ? "poc_review_pending" : derivePocGap(result);
                 expected = derivePocExpected(ctx);
                 actual = buildPocActual(result);
                 fixHint = derivePocFixHint(ctx, result);
+                if (result != null && result.executionReady()) {
+                    fixHint = "Execution evidence is complete. Call finish() for independent CVE-specific review.";
+                }
+                if (ctx.verificationReview != null && ctx.verificationReview.requiresRevision()) {
+                    gap = "poc_review_rejected";
+                    actual += "\nReviewer: " + ctx.verificationReview.reason;
+                    fixHint = joinItems(ctx.verificationReview.nextActions, "; ");
+                }
                 break;
             default:
                 gap = "unknown";
@@ -131,7 +139,7 @@ class AgentPhaseEngine {
         if (!result.startupOk) {
             return AgentPhase.STARTUP_FIX;
         }
-        if (!result.pocVerified) {
+        if (!result.pocVerified || !result.executionReady()) {
             return AgentPhase.POC_FIX;
         }
         return AgentPhase.FINISHED;
@@ -216,7 +224,7 @@ class AgentPhaseEngine {
         @SuppressWarnings("unchecked")
         Map<String, Object> poc = (Map<String, Object>) pocObj;
         String pocStatus = String.valueOf(poc.getOrDefault("status", ""));
-        if (!"unverified".equals(pocStatus)) {
+        if ("verified".equals(pocStatus)) {
             return null;
         }
 
@@ -264,8 +272,9 @@ class AgentPhaseEngine {
         sb.append("AUTO VALIDATION after your latest file batch (focus=").append(focus).append("):\n");
         sb.append(llmHelper.renderJson(result.toMap())).append("\n");
 
-        if (result.compileOk && result.startupOk && result.pocVerified) {
-            sb.append("Validation passed. Call finish() now with the concrete evidence above.");
+        if (result.executionReady()) {
+            sb.append("Execution evidence is complete. Call finish() for independent CVE-specific review. "
+                    + "Exploitation is not verified until that review accepts the observed evidence.");
             return sb.toString();
         }
 

@@ -28,7 +28,6 @@ import java.util.Map;
 public class ReasoningStage implements Stage {
 
     private static final Logger log = LoggerFactory.getLogger(ReasoningStage.class);
-    private static final int MAX_RETRIES = 2;
     private final PromptRegistry promptRegistry;
     private final ObjectMapper mapper;
 
@@ -61,48 +60,36 @@ public class ReasoningStage implements Stage {
             ctx.reportProgress("Attaching " + images.size() + " reference screenshot(s) to reasoning");
         }
 
-        for (int attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-            if (attempt > 0) {
-                try { Thread.sleep(2000L * attempt); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+        log.info("Reasoning request: intel={}c facts={}c code={}c", intelligence.length(),
+                vulnerabilityFacts.length(), codeAnalysis.length());
+        Map<String, String> vars = new HashMap<>();
+        vars.put("intelligence", intelligence);
+        vars.put("reference_analysis", referenceAnalysis);
+        vars.put("vulnerability_facts", vulnerabilityFacts);
+        vars.put("code_analysis", codeAnalysis);
+        String userPrompt = promptRegistry.render(userTemplate, vars);
+        LlmRequest request = buildRequest(taskPrompt, userPrompt, images);
+
+        try {
+            ctx.reportProgress("AI reasoning started");
+            LlmResponse response = ctx.getLlmClient().chat(request);
+            String content = response.getContent();
+            if (content == null || content.trim().isEmpty()) {
+                return StageResult.failure(3, name(), "LLM returned empty content");
             }
-
-            log.info("Reasoning attempt {}: intel={}c facts={}c code={}c",
-                    attempt + 1, intelligence.length(), vulnerabilityFacts.length(),
-                    codeAnalysis.length());
-
-            Map<String, String> vars = new HashMap<>();
-            vars.put("intelligence", intelligence);
-            vars.put("reference_analysis", referenceAnalysis);
-            vars.put("vulnerability_facts", vulnerabilityFacts);
-            vars.put("code_analysis", codeAnalysis);
-            String userPrompt = promptRegistry.render(userTemplate, vars);
-            LlmRequest request = buildRequest(taskPrompt, userPrompt, images);
-
-            try {
-                ctx.reportProgress("AI reasoning attempt " + (attempt + 1));
-                LlmResponse response = ctx.getLlmClient().chat(request);
-                String content = response.getContent();
-                if (content == null || content.trim().isEmpty()) {
-                    throw new RuntimeException("LLM returned empty content");
-                }
-                String json = stripMarkdownFence(content);
-                if (json.isEmpty()) {
-                    throw new RuntimeException("LLM response is empty after stripping markdown fence");
-                }
-                Object parsed = mapper.readValue(json, Object.class);
-                ctx.getWorkspaceManager().writeStageData(ctx.getCveId(), 3, parsed);
-                ctx.reportProgress("AI reasoning completed (tokens: "
-                        + response.getPromptTokens() + "/" + response.getCompletionTokens() + ")");
-                return StageResult.success(3, name(), parsed);
-            } catch (Exception e) {
-                log.warn("Reasoning attempt {} failed: {}", attempt + 1, e.getMessage());
-                if (attempt == MAX_RETRIES) {
-                    return StageResult.failure(3, name(),
-                            "AI reasoning failed after " + (MAX_RETRIES + 1) + " attempts: " + e.getMessage());
-                }
+            String json = stripMarkdownFence(content);
+            if (json.isEmpty()) {
+                return StageResult.failure(3, name(), "LLM response is empty after stripping markdown fence");
             }
+            Object parsed = mapper.readValue(json, Object.class);
+            ctx.getWorkspaceManager().writeStageData(ctx.getCveId(), 3, parsed);
+            ctx.reportProgress("AI reasoning completed (tokens: "
+                    + response.getPromptTokens() + "/" + response.getCompletionTokens() + ")");
+            return StageResult.success(3, name(), parsed);
+        } catch (Exception e) {
+            log.warn("AI reasoning failed: {}", e.getMessage());
+            return StageResult.failure(3, name(), "AI reasoning failed: " + e.getMessage());
         }
-        return StageResult.failure(3, name(), "Unexpected reasoning failure");
     }
 
     /** Keep only the fields the reasoning prompt cares about. */

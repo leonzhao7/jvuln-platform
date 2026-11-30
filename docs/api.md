@@ -489,10 +489,16 @@ PoC 验证，成功后继续执行第 5 阶段。压缩包根目录必须包含 
 | `proxyType` | string | `SOCKS5`、`SOCKS4`、`HTTP` 或 `NONE`，默认 `NONE` |
 | `proxyHost` | string/null | 代理主机 |
 | `proxyPort` | number/null | 代理端口 |
-| `proxyScope` | string | `llm`、`url`、`all`，或逗号/空格分隔的组合；默认 `url` |
+| `proxyScope` | string | 共享代理范围：`llm`、`url`、`all`、`none`，或逗号/空格分隔的组合；默认 `url` |
+| `llmProxyType` | string/null | 设置页保存 `INHERIT`，按 `proxyScope` 使用共享代理；旧配置仍可使用 `NONE`、`HTTP`、`SOCKS4` 或 `SOCKS5` |
+| `llmProxyHost` | string/null | 旧配置的 LLM 专用代理主机 |
+| `llmProxyPort` | number/null | 旧配置的 LLM 专用代理端口 |
 | `urlConnectTimeout` | number | 默认 5000 ms |
 | `urlReadTimeout` | number | 默认 8000 ms |
-| `llmTimeout` | number | 默认 300000 ms |
+| `llmConnectTimeout` | number/null | null 时沿用 `urlConnectTimeout` |
+| `llmTimeout` | number | LLM 读取超时，默认 300000 ms |
+| `httpMaxRetries` | integer | 普通 HTTP 重试次数，默认 3，允许 0–10；不含首次请求 |
+| `llmMaxRetries` | integer | 大模型请求重试次数，允许 0–10；旧配置未设置时沿用原 HTTP 重试值 |
 
 #### 更新代理设置
 
@@ -501,11 +507,13 @@ PoC 验证，成功后继续执行第 5 阶段。压缩包根目录必须包含 
 请求体为 `ProxySettings`（通常省略 `id`）。若数据库已有记录，会沿用已有 ID。成功返回
 保存后的对象。
 
+保存后的代理、超时和重试次数用于后续的 HTTP 请求。连接超时和读取超时必须为正数。普通请求和大模型请求独立设置连接超时、读取超时和重试次数，并各自选择是否使用共享代理。非流式请求的单次尝试最多使用对应的连接和读取超时之和。`HTTP` 代理须支持 `CONNECT`。
+
 #### 获取浏览器请求策略
 
 `GET /api/http-policy`
 
-返回 `{ "timeoutMs": 300000, "maxRetries": 3 }`。超时由后端环境变量 `BROWSER_HTTP_TIMEOUT_MS` 设置，最大重试次数取自 HTTP 连接面板的「浏览器重试次数」设置（0–10，不含首次请求）。
+返回 `{ "timeoutMs": 300000, "maxRetries": 3 }`。超时由后端环境变量 `BROWSER_HTTP_TIMEOUT_MS` 设置，最大重试次数取自已保存的 HTTP 配置。
 
 #### 测试代理设置
 

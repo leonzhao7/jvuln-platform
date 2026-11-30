@@ -1,4 +1,4 @@
-package com.jvuln.generator;
+package com.jvuln.util;
 
 import com.fasterxml.jackson.databind.JsonNode;
 
@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-class PocStep {
+public final class PocStep {
 
     // Marker emitted by poc/exploit.sh: ##JV-STEP side=client phase=request label=Send upload
     private static final Pattern MARKER = Pattern.compile("^##JV-STEP\\b(.*)$");
@@ -17,19 +17,19 @@ class PocStep {
     private static final Pattern ATTR_PHASE = Pattern.compile("\\bphase=(\\S+)");
     private static final Pattern ATTR_LABEL = Pattern.compile("\\blabel=(.*)$");
 
-    final String side;   // client | server
-    final String phase;  // startup | request | response | verify
-    final String label;
-    final String body;
+    public final String side;   // client | server
+    public final String phase;  // startup | request | response | verify
+    public final String label;
+    public final String body;
 
-    PocStep(String side, String phase, String label, String body) {
+    public PocStep(String side, String phase, String label, String body) {
         this.side = side == null ? "" : side;
         this.phase = phase == null ? "" : phase;
         this.label = label == null ? "" : label;
         this.body = body == null ? "" : body;
     }
 
-    Map<String, Object> toMap() {
+    public Map<String, Object> toMap() {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("side", side);
         out.put("phase", phase);
@@ -38,7 +38,7 @@ class PocStep {
         return out;
     }
 
-    static List<Map<String, Object>> toMaps(List<PocStep> steps) {
+    public static List<Map<String, Object>> toMaps(List<PocStep> steps) {
         List<Map<String, Object>> out = new ArrayList<>();
         for (PocStep step : steps) {
             out.add(step.toMap());
@@ -46,7 +46,7 @@ class PocStep {
         return out;
     }
 
-    static List<PocStep> fromJson(JsonNode node) {
+    public static List<PocStep> fromJson(JsonNode node) {
         List<PocStep> steps = new ArrayList<>();
         if (node == null || !node.isArray()) {
             return steps;
@@ -63,12 +63,12 @@ class PocStep {
 
     // Splits merged PoC stdout/stderr into structured steps by ##JV-STEP markers.
     // Returns an empty list when the script emits no markers (legacy scripts).
-    static List<PocStep> parse(String output) {
+    public static List<PocStep> parse(String output) {
         List<PocStep> steps = new ArrayList<>();
         if (output == null || output.isEmpty()) {
             return steps;
         }
-        String[] lines = output.split("\n", -1);
+        String[] lines = output.split("\\r?\\n", -1);
         String side = null;
         String phase = null;
         String label = null;

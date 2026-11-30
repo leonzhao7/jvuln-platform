@@ -56,6 +56,31 @@ class AgentContext {
         this.toolExecutor = toolExecutor;
     }
 
+    void recordValidation(ValidationResult validation) {
+        verificationReview = null;
+        lastValidation = validation;
+        if (validation != null) validation.pocVerified = false;
+    }
+
+    void recordReview(VerificationReview review) {
+        if (lastValidation == null || !lastValidation.executionReady()) {
+            verificationReview = VerificationReview.executionFailure(lastValidation);
+        } else {
+            verificationReview = review == null ? VerificationReview.fallback(lastValidation) : review;
+        }
+        if (lastValidation != null) {
+            lastValidation.pocVerified = "verified".equals(verificationReview.pocStatus) && lastValidation.executionReady();
+        }
+    }
+
+    void invalidateVerification() {
+        verificationReview = null;
+        if (lastValidation != null) {
+            lastValidation.pocVerified = false;
+            lastValidation.pocExecutionOk = false;
+        }
+    }
+
     void discoverExistingFiles() {
         for (String prefix : Arrays.asList("vuln-demo", "poc", "report")) {
             Path dir = cvePath.resolve(prefix);
@@ -105,6 +130,11 @@ class AgentContext {
 
     @SuppressWarnings("unchecked")
     Map<String, Object> buildOutput() {
+        VerificationReview outputReview = verificationReview;
+        if (outputReview != null && "verified".equals(outputReview.pocStatus)
+                && (lastValidation == null || !lastValidation.pocVerified || !lastValidation.executionReady())) {
+            outputReview = VerificationReview.fallback(lastValidation);
+        }
         Map<String, Object> output = new LinkedHashMap<>();
         output.put("status", "generated");
         output.put("agentTurns", turns);
@@ -135,9 +165,7 @@ class AgentContext {
         String startupStatus = deriveStartupStatus();
         String vulnDemoStatus = "startup_ok".equals(startupStatus) ? "startup_ok"
                 : ("startup_failed".equals(startupStatus) ? "startup_failed" : compileStatus);
-        String verificationStatus = verificationReview != null ? verificationReview.pocStatus
-                : (summary != null ? summary.path("poc_status").asText("")
-                : (lastValidation != null && lastValidation.pocVerified ? "verified" : ""));
+        String verificationStatus = outputReview != null ? outputReview.pocStatus : "unverified";
 
         ToolRun lastBuild = buildHistory.isEmpty() ? null : buildHistory.get(buildHistory.size() - 1);
         ToolRun lastStartup = startupHistory.isEmpty() ? null : startupHistory.get(startupHistory.size() - 1);
@@ -167,9 +195,9 @@ class AgentContext {
                 : verificationStatus;
         poc.put("status", pocStatus);
         poc.put("files", pocFiles);
-        if (verificationReview != null) {
-            poc.put("reason", verificationReview.reason);
-            poc.put("nextActions", verificationReview.nextActions);
+        if (outputReview != null) {
+            poc.put("reason", outputReview.reason);
+            poc.put("nextActions", outputReview.nextActions);
         } else if (summary != null) {
             String reason = summary.path("remaining_gap").asText("").trim();
             if (reason.isEmpty()) {
@@ -182,8 +210,8 @@ class AgentContext {
         output.put("poc", poc);
 
         String verificationSummary = "";
-        if (verificationReview != null && verificationReview.reason != null) {
-            verificationSummary = verificationReview.reason.trim();
+        if (outputReview != null && outputReview.reason != null) {
+            verificationSummary = outputReview.reason.trim();
         }
         if (verificationSummary.isEmpty() && summary != null) {
             verificationSummary = summary.path("remaining_gap").asText("").trim();
@@ -237,8 +265,8 @@ class AgentContext {
         if (executionPlan != null) {
             output.put("executionPlan", executionPlan.toMap());
         }
-        if (verificationReview != null) {
-            output.put("verification", verificationReview.toMap());
+        if (outputReview != null) {
+            output.put("verification", outputReview.toMap());
         }
         if (lastValidation != null) {
             output.put("validation", lastValidation.toMap());

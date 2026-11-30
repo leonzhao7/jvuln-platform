@@ -12,6 +12,8 @@ import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 class PocExpCollectorTest {
 
@@ -51,8 +53,9 @@ class PocExpCollectorTest {
             }
         };
         List<String> progress = new ArrayList<>();
+        EvidencePageFetcher fallback = mock(EvidencePageFetcher.class);
 
-        PocExpSearchResult result = new PocExpCollector(searcher, downloader, mineru)
+        PocExpSearchResult result = new PocExpCollector(searcher, downloader, mineru, fallback)
                 .collect("CVE-2026-1000", tempDir, progress::add);
         List<PocExpFinding> findings = result.getFindings();
 
@@ -65,6 +68,7 @@ class PocExpCollectorTest {
         assertEquals(3, progress.size());
         assertEquals("COMPLETED", result.getSearchStatus().getStatus());
         assertEquals(1, result.getSearchStatus().getAttempts());
+        verifyNoInteractions(fallback);
     }
 
     @Test
@@ -77,7 +81,7 @@ class PocExpCollectorTest {
         };
         List<String> progress = new ArrayList<>();
 
-        PocExpSearchResult result = new PocExpCollector(searcher, null, null)
+        PocExpSearchResult result = new PocExpCollector(searcher, null, null, null)
                 .collect("CVE-2021-21350", tempDir, progress::add);
 
         assertEquals("FAILED", result.getSearchStatus().getStatus());

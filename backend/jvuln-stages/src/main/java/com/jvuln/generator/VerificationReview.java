@@ -23,93 +23,84 @@ class VerificationReview {
     private VerificationReview(String verdict, String pocStatus, String reason,
                                List<String> matchedSignals, List<String> missingEvidence,
                                List<String> falsePositiveRisks, List<String> nextActions) {
-        this.verdict = normalizeVerdict(verdict);
-        this.pocStatus = normalizePocStatus(pocStatus, this.verdict);
-        this.reason = reason == null ? "" : reason.trim();
+        String normalizedVerdict = normalizeVerdict(verdict);
+        String normalizedStatus = normalizePocStatus(pocStatus, normalizedVerdict);
         this.matchedSignals = normalizeList(matchedSignals);
         this.missingEvidence = normalizeList(missingEvidence);
         this.falsePositiveRisks = normalizeList(falsePositiveRisks);
         this.nextActions = normalizeList(nextActions);
+        String reviewReason = reason == null ? "" : reason.trim();
+        boolean claimsVerified = "verified".equals(normalizedVerdict) || "verified".equals(normalizedStatus);
+        boolean supported = "verified".equals(normalizedVerdict) && "verified".equals(normalizedStatus)
+                && !reviewReason.isEmpty() && !this.matchedSignals.isEmpty()
+                && this.missingEvidence.isEmpty() && this.falsePositiveRisks.isEmpty();
+        if (claimsVerified && !supported) {
+            normalizedVerdict = "unverified";
+            normalizedStatus = "unverified";
+            this.missingEvidence.add("A verified review must agree on verdict/status, cite matched execution signals, "
+                    + "and leave no missing evidence or unresolved false-positive risks.");
+        } else if (!"verified".equals(normalizedVerdict) && !"skipped".equals(normalizedVerdict)) {
+            normalizedStatus = "unverified";
+        } else if ("skipped".equals(normalizedVerdict) && !"skipped".equals(normalizedStatus)) {
+            normalizedVerdict = "unverified";
+            normalizedStatus = "unverified";
+            this.missingEvidence.add("Reviewer verdict and PoC status disagree.");
+        }
+        this.verdict = normalizedVerdict;
+        this.pocStatus = normalizedStatus;
+        this.reason = reviewReason.isEmpty() ? "Independent review did not provide a supported verification conclusion."
+                : reviewReason;
+        if ("unverified".equals(this.pocStatus) && this.nextActions.isEmpty()) {
+            this.nextActions.add("Address the missing evidence or false-positive risk, rerun the PoC, and request review again.");
+        }
     }
 
     static VerificationReview fromJson(JsonNode node) {
         return new VerificationReview(
-                node.path("verdict").asText("inconclusive"),
-                node.path("pocStatus").asText(""),
-                node.path("reason").asText(""),
-                readList(node.path("matchedSignals")),
-                readList(node.path("missingEvidence")),
-                readList(node.path("falsePositiveRisks")),
-                readList(node.path("nextActions"))
-        );
+                node.path("verdict").asText("inconclusive"), node.path("pocStatus").asText(""),
+                node.path("reason").asText(""), readList(node.path("matchedSignals")),
+                readList(node.path("missingEvidence")), readList(node.path("falsePositiveRisks")),
+                readList(node.path("nextActions")));
     }
 
-    static VerificationReview fallback(JsonNode finishSummary, String compileStatus, String startupStatus,
-                                       ValidationResult validation) {
-        String summaryStatus = finishSummary == null ? "" : finishSummary.path("poc_status").asText("");
-        String reason = "";
-        if (finishSummary != null) {
-            reason = finishSummary.path("remaining_gap").asText("").trim();
-            if (reason.isEmpty()) {
-                reason = finishSummary.path("verification_evidence").asText("").trim();
-            }
-            if (reason.isEmpty()) {
-                reason = finishSummary.path("notes").asText("").trim();
-            }
+    static VerificationReview executionFailure(ValidationResult validation) {
+        List<String> gaps = new ArrayList<>();
+        String action;
+        if (validation == null) {
+            gaps.add("No fresh backend validation is available for this attempt.");
+            action = "Run full compile/startup/PoC validation before requesting verification.";
+        } else if (!validation.compileOk) {
+            gaps.add("The latest demo build did not succeed. " + truncate(validation.compileMessage, 600));
+            action = "Fix the latest build failure, then rerun full validation.";
+        } else if (!validation.startupOk) {
+            gaps.add("The latest demo startup did not succeed. " + truncate(validation.startupMessage, 600));
+            action = "Fix the startup failure and confirm the vulnerable endpoint is reachable.";
+        } else {
+            gaps.addAll(validation.pocEvidenceGaps);
+            if (gaps.isEmpty()) gaps.add("The latest PoC execution lacks complete observed exploitation evidence.");
+            action = "Complete poc/exploit.sh with startup, request, response and final exploit-effect evidence; "
+                    + "check the actual CVE success signal and exit nonzero on failure, then rerun validation.";
         }
-        boolean backendVerified = validation != null && validation.compileOk
-                && validation.startupOk && validation.pocVerified;
-        if (validation != null && validation.pocMessage != null && !validation.pocMessage.trim().isEmpty()) {
-            reason = validation.pocMessage.trim();
-        } else if (backendVerified && reason.isEmpty()) {
-            reason = validation.summary();
-        }
+        return new VerificationReview("unverified", "unverified", String.join(" ", gaps),
+                Collections.emptyList(), gaps, Collections.emptyList(), Collections.singletonList(action));
+    }
 
-        List<String> nextActions = new ArrayList<>();
-        if (validation != null && !validation.compileOk) {
-            nextActions.add("Fix the latest build failure before claiming verification.");
-        } else if (validation != null && !validation.startupOk) {
-            nextActions.add("Fix the latest startup failure and confirm the vulnerable endpoint is reachable.");
-        } else if (validation != null && !validation.pocVerified) {
-            nextActions.add("Adjust the demo or PoC to satisfy the backend validator's CVE-specific success criteria.");
-        } else if ("compile_failed".equals(compileStatus)) {
-            nextActions.add("Fix the latest build failure before claiming verification.");
-        } else if ("startup_failed".equals(startupStatus)) {
-            nextActions.add("Fix the latest startup failure and confirm the vulnerable endpoint is reachable.");
-        } else if (!"verified".equals(summaryStatus) && !"skipped".equals(summaryStatus)) {
-            nextActions.add("Inspect the latest PoC output and adjust the demo or PoC to reach the real vulnerable path.");
+    static VerificationReview fallback(ValidationResult validation) {
+        String reason = "Independent verification review was unavailable; exploitation remains unverified.";
+        List<String> gaps = new ArrayList<>();
+        gaps.add("An independent CVE-specific review of the latest execution evidence is required.");
+        if (validation == null || !validation.executionReady()) {
+            VerificationReview execution = executionFailure(validation);
+            reason = execution.reason + " " + reason;
+            gaps.addAll(execution.missingEvidence);
         }
-
-        if (backendVerified || (validation == null && "verified".equals(summaryStatus))) {
-            if (reason.isEmpty()) {
-                reason = backendVerified
-                        ? "Backend validation verified the CVE-specific PoC success criteria."
-                        : "The agent reported verified with concrete execution evidence.";
-            }
-            return new VerificationReview("verified", "verified", reason,
-                    Collections.singletonList(reason), Collections.<String>emptyList(),
-                    Collections.<String>emptyList(), Collections.<String>emptyList());
-        }
-        if ("skipped".equals(summaryStatus)) {
-            if (reason.isEmpty()) {
-                reason = "The agent skipped PoC verification.";
-            }
-            return new VerificationReview("skipped", "skipped", reason,
-                    Collections.<String>emptyList(), Collections.<String>emptyList(),
-                    Collections.<String>emptyList(), Collections.<String>emptyList());
-        }
-
-        if (reason.isEmpty()) {
-            reason = "The reviewer fallback could not confirm that the observed behavior satisfies the CVE-specific success criteria.";
-        }
-        return new VerificationReview("unverified", "unverified", reason,
-                Collections.<String>emptyList(), Collections.singletonList(reason),
-                Collections.singletonList("Fallback review used because structured reviewer output was unavailable."),
-                nextActions);
+        return new VerificationReview("unverified", "unverified", reason, Collections.emptyList(), gaps,
+                Collections.singletonList("Structured independent review was unavailable."),
+                Collections.singletonList("Complete execution validation if needed, then retry independent verification review."));
     }
 
     boolean requiresRevision() {
-        return "unverified".equals(pocStatus) && !nextActions.isEmpty();
+        return "unverified".equals(pocStatus);
     }
 
     Map<String, Object> toMap() {
@@ -126,20 +117,13 @@ class VerificationReview {
 
     static String normalizeVerdict(String verdict) {
         String value = verdict == null ? "" : verdict.trim().toLowerCase(Locale.ROOT);
-        if ("verified".equals(value) || "unverified".equals(value) || "skipped".equals(value)) {
-            return value;
-        }
+        if ("verified".equals(value) || "unverified".equals(value) || "skipped".equals(value)) return value;
         return "inconclusive";
     }
 
     static String normalizePocStatus(String pocStatus, String verdict) {
         String value = pocStatus == null ? "" : pocStatus.trim().toLowerCase(Locale.ROOT);
-        if ("verified".equals(value) || "unverified".equals(value) || "skipped".equals(value)) {
-            return value;
-        }
-        if ("verified".equals(verdict) || "skipped".equals(verdict)) {
-            return verdict;
-        }
+        if ("verified".equals(value) || "unverified".equals(value) || "skipped".equals(value)) return value;
         return "unverified";
     }
 }

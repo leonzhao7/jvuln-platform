@@ -3,7 +3,6 @@ package com.jvuln.llm;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jvuln.llm.impl.LlmConfigProvider;
 import com.jvuln.llm.impl.OpenAiCompatClient;
-import com.jvuln.llm.util.LlmUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.DefaultResourceLoader;
@@ -15,7 +14,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -122,26 +120,6 @@ class LlmContextHookTest {
         }
         assertNull(LlmConversationContext.getCveId());
         assertNull(LlmConversationContext.getRelevantDiff());
-    }
-
-    @Test
-    void streamingRetryUtilityRebindsTheCveForEachDeferredAttempt() {
-        RecordingHook hook = new RecordingHook();
-        client.setContextHooks(Collections.singletonList(hook));
-        AtomicInteger attempts = new AtomicInteger();
-        transport.stream = Flux.defer(() -> attempts.incrementAndGet() == 1
-                ? Flux.error(new IllegalStateException("temporary stream failure")) : Flux.just("recovered"));
-        Flux<String> stream;
-        try (LlmConversationContext.Scope ignored = LlmConversationContext.bindCve("CVE-2026-1001")) {
-            stream = LlmUtil.executeStreamWithRetry(() -> client.chatStream(request()), "test");
-        }
-        assertEquals("recovered", stream.subscribeOn(Schedulers.boundedElastic()).blockLast());
-        assertEquals(2, hook.records.size());
-        assertEquals("CVE-2026-1001", hook.records.get(0).cveId);
-        assertEquals("CVE-2026-1001", hook.records.get(1).cveId);
-        assertNotNull(hook.records.get(0).error);
-        assertEquals("recovered", hook.records.get(1).response.getContent());
-        assertNull(LlmConversationContext.getCveId());
     }
 
     private LlmRequest request() { return LlmRequest.reasoning(LlmPromptStage.REASONING, "task", "payload"); }

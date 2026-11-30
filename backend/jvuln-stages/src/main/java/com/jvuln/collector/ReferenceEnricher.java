@@ -3,6 +3,7 @@ package com.jvuln.collector;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jvuln.store.model.CveIntelligence;
+import com.jvuln.llm.util.HttpUtil;
 import com.jvuln.util.RequestLogContext;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
@@ -12,12 +13,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.client.WebClient;
-import reactor.netty.http.client.HttpClient;
 
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -33,7 +30,6 @@ import java.util.regex.Pattern;
 public class ReferenceEnricher implements DisposableBean {
 
     private static final Logger log = LoggerFactory.getLogger(ReferenceEnricher.class);
-    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(20);
     private static final int MAX_FETCHED_REFERENCES = 12;
 
     private static final Pattern GITHUB_COMMIT = Pattern.compile(
@@ -56,30 +52,26 @@ public class ReferenceEnricher implements DisposableBean {
             "https?://github\\.com/advisories/([A-Za-z0-9-]+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern URL_PATTERN = Pattern.compile("https?://[^\\s\"'<>]+", Pattern.CASE_INSENSITIVE);
 
-    private final WebClient githubApiClient;
-    private final WebClient httpClient;
+    private final HttpUtil.Client githubApiClient;
+    private final HttpUtil.Client httpClient;
     private final ObjectMapper mapper = new ObjectMapper();
 
-    public ReferenceEnricher(@Value("${jvuln.github.token:}") String token) {
-        HttpClient reactorClient = HttpClient.create().responseTimeout(REQUEST_TIMEOUT);
+    public ReferenceEnricher(@Value("${jvuln.github.token:}") String token, HttpUtil http) {
+        this.githubApiClient = http.client(builder -> {
+            builder
+                    .baseUrl("https://api.github.com")
+                    .defaultHeader("User-Agent", "JVuln-Platform/1.0")
+                    .filter(RequestLogContext.webRequestFilter())
+                    .codecs(c -> c.defaultCodecs().maxInMemorySize(5 * 1024 * 1024));
+            if (token != null && !token.trim().isEmpty()) {
+                builder.defaultHeader("Authorization", "Bearer " + token.trim());
+            }
+        });
 
-        WebClient.Builder apiBuilder = WebClient.builder()
-                .baseUrl("https://api.github.com")
-                .clientConnector(new ReactorClientHttpConnector(reactorClient))
+        this.httpClient = http.client(builder -> builder
                 .defaultHeader("User-Agent", "JVuln-Platform/1.0")
                 .filter(RequestLogContext.webRequestFilter())
-                .codecs(c -> c.defaultCodecs().maxInMemorySize(5 * 1024 * 1024));
-        if (token != null && !token.trim().isEmpty()) {
-            apiBuilder.defaultHeader("Authorization", "Bearer " + token.trim());
-        }
-        this.githubApiClient = apiBuilder.build();
-
-        this.httpClient = WebClient.builder()
-                .clientConnector(new ReactorClientHttpConnector(reactorClient))
-                .defaultHeader("User-Agent", "JVuln-Platform/1.0")
-                .filter(RequestLogContext.webRequestFilter())
-                .codecs(c -> c.defaultCodecs().maxInMemorySize(5 * 1024 * 1024))
-                .build();
+                .codecs(c -> c.defaultCodecs().maxInMemorySize(5 * 1024 * 1024)));
     }
 
     public EnrichmentResult enrich(String cveId, String sourceRepo, String fixedVersion,
@@ -205,12 +197,11 @@ public class ReferenceEnricher implements DisposableBean {
         String range = matcher.group(3);
 
         try {
-            String raw = githubApiClient.get()
+            String raw = githubApiClient.execute(client -> client.get()
                     .uri("/repos/" + owner + "/" + repo + "/compare/" + range)
                     .accept(MediaType.APPLICATION_JSON)
                     .retrieve()
-                    .bodyToMono(String.class)
-                    .block(REQUEST_TIMEOUT.plusSeconds(5));
+                    .bodyToMono(String.class));
             if (raw == null || raw.trim().isEmpty()) {
                 return;
             }
@@ -244,24 +235,22 @@ public class ReferenceEnricher implements DisposableBean {
 
         List<String> urls = new ArrayList<String>();
 
-        String issueRaw = githubApiClient.get()
+        String issueRaw = githubApiClient.execute(client -> client.get()
                 .uri("/repos/" + owner + "/" + repo + "/issues/" + number)
                 .accept(MediaType.APPLICATION_JSON)
                 .retrieve()
-                .bodyToMono(String.class)
-                .block(REQUEST_TIMEOUT.plusSeconds(5));
+                .bodyToMono(String.class));
         if (issueRaw != null && !issueRaw.trim().isEmpty()) {
             JsonNode issue = mapper.readTree(issueRaw);
             urls.addAll(extractUrls(issue.path("title").asText("")));
             urls.addAll(extractUrls(issue.path("body").asText("")));
             String commentsUrl = issue.path("comments_url").asText("");
             if (!commentsUrl.isEmpty()) {
-                String commentsRaw = httpClient.get()
+                String commentsRaw = httpClient.execute(client -> client.get()
                         .uri(commentsUrl)
                         .accept(MediaType.APPLICATION_JSON)
                         .retrieve()
-                        .bodyToMono(String.class)
-                        .block(REQUEST_TIMEOUT.plusSeconds(5));
+                        .bodyToMono(String.class));
                 if (commentsRaw != null && !commentsRaw.trim().isEmpty()) {
                     JsonNode comments = mapper.readTree(commentsRaw);
                     if (comments.isArray()) {
@@ -278,12 +267,11 @@ public class ReferenceEnricher implements DisposableBean {
     private ReferenceContent fetchHtmlContent(String url) {
         List<String> urls = new ArrayList<String>();
         try {
-            String html = httpClient.get()
+            String html = httpClient.execute(client -> client.get()
                     .uri(url)
                     .accept(MediaType.TEXT_HTML)
                     .retrieve()
-                    .bodyToMono(String.class)
-                    .block(REQUEST_TIMEOUT.plusSeconds(5));
+                    .bodyToMono(String.class));
             if (html == null || html.trim().isEmpty()) {
                 return ReferenceContent.empty();
             }

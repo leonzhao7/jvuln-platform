@@ -82,9 +82,9 @@ class IntelligenceStageTest {
     @Test
     void persistsTavilyPocExpFindingsWithStageOneIntelligence() throws Exception {
         PocExpFinding finding = new PocExpFinding("Exploit", "https://example.org/poc",
-                "TAVILY_POC", "payload summary", "payload summary", "EXTRACTED",
+                "TAVILY_POC", "payload summary", "payload summary", "FETCHED",
                 "references/poc-exp/exploit.md", "", "", "");
-        PocExpCollector pocCollector = new PocExpCollector(null, null, null) {
+        PocExpCollector pocCollector = new PocExpCollector(null, null, null, null) {
             @Override
             PocExpSearchResult collect(String cveId, Path cveRoot,
                                         java.util.function.Consumer<String> progress) {
@@ -101,13 +101,14 @@ class IntelligenceStageTest {
         assertEquals("https://example.org/poc", persisted.getPocExpFindings().get(0).getUrl());
         assertEquals("references/poc-exp/exploit.md",
                 persisted.getPocExpFindings().get(0).getContentPath());
+        assertEquals("FETCHED", persisted.getPocExpFindings().get(0).getStatus());
         assertEquals("COMPLETED", persisted.getPocExpSearchStatus().getStatus());
         assertEquals(2, persisted.getPocExpSearchStatus().getAttempts());
     }
 
     @Test
     void persistsTavilySearchFailureWhileOtherIntelligenceSourcesComplete() throws Exception {
-        PocExpCollector pocCollector = new PocExpCollector(null, null, null) {
+        PocExpCollector pocCollector = new PocExpCollector(null, null, null, null) {
             @Override
             PocExpSearchResult collect(String cveId, Path cveRoot,
                                         java.util.function.Consumer<String> progress) {

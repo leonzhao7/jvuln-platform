@@ -2,17 +2,15 @@ package com.jvuln.collector;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jvuln.llm.util.HttpUtil;
 import com.jvuln.util.ContentHash;
 import com.jvuln.util.RequestLogContext;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.buffer.DataBufferLimitException;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.util.UriUtils;
-import reactor.netty.http.client.HttpClient;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -20,7 +18,6 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -46,40 +43,45 @@ class GitHubProjectDownloader {
     private static final int MAX_MANIFEST_FILES = 2000;
 
     private final ObjectMapper mapper;
-    private final WebClient apiClient;
-    private final WebClient archiveClient;
+    private final HttpUtil.Client apiClient;
+    private final HttpUtil.Client archiveClient;
     private final int maxArchiveBytes;
 
     @Autowired
     GitHubProjectDownloader(ObjectMapper mapper,
                             @Value("${jvuln.github.token:}") String token,
-                            @Value("${jvuln.poc-exp.github-max-archive-bytes:134217728}") int maxArchiveBytes) {
-        this(mapper, token, maxArchiveBytes, "https://api.github.com");
+                            @Value("${jvuln.poc-exp.github-max-archive-bytes:134217728}") int maxArchiveBytes,
+                            HttpUtil http) {
+        this(mapper, token, maxArchiveBytes, "https://api.github.com", http);
+    }
+
+    GitHubProjectDownloader(ObjectMapper mapper, String token, int maxArchiveBytes) {
+        this(mapper, token, maxArchiveBytes, HttpUtil.defaults());
     }
 
     GitHubProjectDownloader(ObjectMapper mapper, String token, int maxArchiveBytes, String apiBaseUrl) {
+        this(mapper, token, maxArchiveBytes, apiBaseUrl, HttpUtil.defaults());
+    }
+
+    private GitHubProjectDownloader(ObjectMapper mapper, String token, int maxArchiveBytes, String apiBaseUrl,
+                                    HttpUtil http) {
         this.mapper = mapper;
         this.maxArchiveBytes = Math.max(1, maxArchiveBytes);
-        HttpClient apiHttp = HttpClient.create().responseTimeout(Duration.ofSeconds(40));
-        WebClient.Builder apiBuilder = WebClient.builder()
+        this.apiClient = http.client(builder -> {
+            builder.baseUrl(apiBaseUrl)
+                    .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(2 * 1024 * 1024))
+                    .filter(RequestLogContext.webRequestFilter())
+                    .defaultHeader("User-Agent", "JVuln-Platform/1.0")
+                    .defaultHeader("Accept", "application/vnd.github+json");
+            if (token != null && !token.trim().isEmpty()) {
+                builder.defaultHeader("Authorization", "Bearer " + token.trim());
+            }
+        });
+        this.archiveClient = http.client(true, builder -> builder
                 .baseUrl(apiBaseUrl)
-                .clientConnector(new ReactorClientHttpConnector(apiHttp))
-                .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(2 * 1024 * 1024))
-                .filter(RequestLogContext.webRequestFilter())
-                .defaultHeader("User-Agent", "JVuln-Platform/1.0")
-                .defaultHeader("Accept", "application/vnd.github+json");
-        if (token != null && !token.trim().isEmpty()) {
-            apiBuilder.defaultHeader("Authorization", "Bearer " + token.trim());
-        }
-        this.apiClient = apiBuilder.build();
-        this.archiveClient = WebClient.builder()
-                .baseUrl(apiBaseUrl)
-                .clientConnector(new ReactorClientHttpConnector(
-                        HttpClient.create().followRedirect(true).responseTimeout(Duration.ofSeconds(90))))
                 .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(this.maxArchiveBytes))
                 .filter(RequestLogContext.webRequestFilter())
-                .defaultHeader("User-Agent", "JVuln-Platform/1.0")
-                .build();
+                .defaultHeader("User-Agent", "JVuln-Platform/1.0"));
     }
 
     RepositoryInfo repositoryInfo(String url) {
@@ -101,20 +103,20 @@ class GitHubProjectDownloader {
     DownloadResult download(String url, Path cveRoot, String title) throws Exception {
         RepositoryInfo repository = repositoryInfo(url);
         if (repository == null) throw new IllegalArgumentException("URL is not a GitHub project URL");
-        JsonNode metadata = apiClient.get()
+        JsonNode metadata = apiClient.execute(client -> client.get()
                 .uri("/repos/{owner}/{repo}", repository.owner, repository.name)
-                .retrieve().bodyToMono(JsonNode.class).block(Duration.ofSeconds(45));
+                .retrieve().bodyToMono(JsonNode.class));
         String branch = metadata == null ? "" : metadata.path("default_branch").asText("");
         if (branch.trim().isEmpty()) throw new IOException("GitHub repository has no default branch");
 
         String encodedBranch = UriUtils.encodePathSegment(branch, StandardCharsets.UTF_8);
         byte[] archive;
         try {
-            archive = archiveClient.get()
+            archive = archiveClient.execute(client -> client.get()
                     .uri("/repos/" + repository.owner + "/" + repository.name
                             + "/zipball/" + encodedBranch)
                     .accept(MediaType.parseMediaType("application/vnd.github+json"))
-                    .retrieve().bodyToMono(byte[].class).block(Duration.ofSeconds(100));
+                    .retrieve().bodyToMono(byte[].class));
         } catch (DataBufferLimitException e) {
             throw new IOException("GitHub project archive exceeded the configured download limit", e);
         }

@@ -112,6 +112,9 @@ class AgentToolExecutor {
         Files.write(target, bytes);
         if (changed) {
             ctx.artifactRevisions++;
+            if (path.startsWith("vuln-demo/") || path.startsWith("poc/")) {
+                ctx.invalidateVerification();
+            }
         }
         if (path.endsWith(".sh")) {
             target.toFile().setExecutable(true);

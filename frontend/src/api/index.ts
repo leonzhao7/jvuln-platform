@@ -130,10 +130,10 @@ export const api = {
   // Proxy Settings
   getProxySettings: () => http.get<ProxySettings>('/config/proxy').then(r => r.data),
   updateProxySettings: (s: ProxySettings) => http.put<ProxySettings>('/config/proxy', s).then(r => {
-    if (r.data.httpMaxRetries !== undefined) configureHttpRetries(r.data.httpMaxRetries)
+    configureHttpRetries(r.data.httpMaxRetries)
     return r.data
   }),
-  testProxy: (s: ProxySettings) =>
+  testProxy: (s: Pick<ProxySettings, 'proxyType' | 'proxyHost' | 'proxyPort'>) =>
     http.post<{ ok: boolean; message?: string; error?: string }>('/config/proxy/test', s).then(r => r.data),
 
   // PoC/EXP service credentials
@@ -171,10 +171,15 @@ export interface ProxySettings {
   proxyHost: string | null
   proxyPort: number | null
   proxyScope: string
+  llmProxyType: ProxySettings['proxyType'] | 'INHERIT' | null
+  llmProxyHost: string | null
+  llmProxyPort: number | null
   urlConnectTimeout: number
   urlReadTimeout: number
+  llmConnectTimeout: number | null
   llmTimeout: number
-  httpMaxRetries?: number
+  httpMaxRetries: number
+  llmMaxRetries: number
 }
 
 export interface PocExpCredentialStatus {

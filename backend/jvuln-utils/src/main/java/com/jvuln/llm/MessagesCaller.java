@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jvuln.llm.impl.LlmConfigProvider;
+import com.jvuln.llm.util.HttpUtil;
 import reactor.core.publisher.Flux;
 
 import java.util.ArrayList;
@@ -13,8 +14,8 @@ import java.util.List;
 public class MessagesCaller extends AbstractLlmCaller {
 
     public MessagesCaller(LlmConfigProvider.ActiveConfig config, ObjectMapper mapper,
-                          LlmAuditLogger auditLogger, int llmTimeoutMs) {
-        super(config, mapper, LlmEndpoint.MESSAGES, true, auditLogger, llmTimeoutMs);
+                          LlmAuditLogger auditLogger, HttpUtil http) {
+        super(config, mapper, LlmEndpoint.MESSAGES, true, auditLogger, http);
     }
 
     @Override

@@ -2,16 +2,13 @@ package com.jvuln.patcher.strategy;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jvuln.llm.util.HttpUtil;
 import com.jvuln.util.RequestLogContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.client.WebClient;
-import reactor.netty.http.client.HttpClient;
 
-import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Matcher;
@@ -27,21 +24,20 @@ public class RefCommitStrategy implements LocateStrategy {
     private static final Logger log = LoggerFactory.getLogger(RefCommitStrategy.class);
     private static final Pattern COMMIT_URL = Pattern.compile(
             "github\\.com/([^/]+)/([^/]+)/commit/([a-f0-9]+)");
-    private final WebClient webClient;
+    private final HttpUtil.Client webClient;
     private final ObjectMapper mapper = new ObjectMapper();
 
-    public RefCommitStrategy(@Value("${jvuln.github.token:}") String token) {
-        HttpClient httpClient = HttpClient.create().responseTimeout(Duration.ofSeconds(30));
-        WebClient.Builder builder = WebClient.builder()
-                .baseUrl("https://api.github.com")
-                .clientConnector(new ReactorClientHttpConnector(httpClient))
-                .codecs(c -> c.defaultCodecs().maxInMemorySize(5 * 1024 * 1024))
-                .filter(RequestLogContext.webRequestFilter())
-                .defaultHeader("User-Agent", "JVuln-Platform/1.0");
-        if (token != null && !token.trim().isEmpty()) {
-            builder.defaultHeader("Authorization", "Bearer " + token);
-        }
-        this.webClient = builder.build();
+    public RefCommitStrategy(@Value("${jvuln.github.token:}") String token, HttpUtil http) {
+        this.webClient = http.client(builder -> {
+            builder
+                    .baseUrl("https://api.github.com")
+                    .codecs(c -> c.defaultCodecs().maxInMemorySize(5 * 1024 * 1024))
+                    .filter(RequestLogContext.webRequestFilter())
+                    .defaultHeader("User-Agent", "JVuln-Platform/1.0");
+            if (token != null && !token.trim().isEmpty()) {
+                builder.defaultHeader("Authorization", "Bearer " + token);
+            }
+        });
     }
 
     @Override
@@ -63,12 +59,11 @@ public class RefCommitStrategy implements LocateStrategy {
             log.info("Fetching commit diff via API: {}/{}/{}", owner, repo, hash);
             try {
                 // Use GitHub API with diff Accept header — same domain as GHSA, avoids proxy issues
-                String diff = webClient.get()
+                String diff = webClient.execute(client -> client.get()
                         .uri("/repos/" + owner + "/" + repo + "/commits/" + hash)
                         .header("Accept", "application/vnd.github.diff")
                         .retrieve()
-                        .bodyToMono(String.class)
-                        .block();
+                        .bodyToMono(String.class));
 
                 if (diff != null && diff.contains("diff --git")) {
                     log.info("Got diff for commit {}, size={}c", hash, diff.length());
@@ -84,12 +79,11 @@ public class RefCommitStrategy implements LocateStrategy {
 
     private String fetchCommitMessage(String owner, String repo, String hash) {
         try {
-            String json = webClient.get()
+            String json = webClient.execute(client -> client.get()
                     .uri("/repos/" + owner + "/" + repo + "/commits/" + hash)
                     .header("Accept", "application/vnd.github+json")
                     .retrieve()
-                    .bodyToMono(String.class)
-                    .block();
+                    .bodyToMono(String.class));
             if (json != null) {
                 JsonNode node = mapper.readTree(json);
                 return node.path("commit").path("message").asText("");

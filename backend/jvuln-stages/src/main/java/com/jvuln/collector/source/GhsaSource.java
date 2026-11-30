@@ -8,15 +8,12 @@ import com.jvuln.store.model.SourceData;
 import com.jvuln.util.RequestLogContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
-import reactor.netty.http.client.HttpClient;
 
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -27,21 +24,24 @@ import java.util.regex.Pattern;
 public class GhsaSource implements IntelSource {
 
     private static final Logger log = LoggerFactory.getLogger(GhsaSource.class);
-    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(20);
     private static final Pattern RELEASE_TAG =
             Pattern.compile("github\\.com/[^/]+/[^/]+/releases/tag/([^/\\s]+)");
-    private final WebClient webClient;
+    private final HttpUtil.Client webClient;
     private final ObjectMapper mapper = new ObjectMapper();
 
-    public GhsaSource(@Value("${jvuln.github.token:}") String token) {
-        HttpClient httpClient = HttpClient.create().responseTimeout(REQUEST_TIMEOUT);
-        WebClient.Builder builder = WebClient.builder().baseUrl("https://api.github.com")
-                .clientConnector(new ReactorClientHttpConnector(httpClient))
-                .filter(RequestLogContext.webRequestFilter());
-        if (token != null && !token.trim().isEmpty()) {
-            builder.defaultHeader("Authorization", "Bearer " + token);
-        }
-        this.webClient = builder.build();
+    public GhsaSource(String token) {
+        this(token, HttpUtil.defaults());
+    }
+
+    @Autowired
+    public GhsaSource(@Value("${jvuln.github.token:}") String token, HttpUtil http) {
+        this.webClient = http.client(builder -> {
+            builder.baseUrl("https://api.github.com")
+                    .filter(RequestLogContext.webRequestFilter());
+            if (token != null && !token.trim().isEmpty()) {
+                builder.defaultHeader("Authorization", "Bearer " + token);
+            }
+        });
     }
 
     @Override
@@ -52,10 +52,8 @@ public class GhsaSource implements IntelSource {
         log.info("Fetching from GitHub Advisory: {}", cveId);
         String raw;
         try {
-            raw = HttpUtil.executeBlockingWithRetry(
-                    client -> client.get().uri("/advisories?cve_id=" + cveId)
-                            .accept(MediaType.APPLICATION_JSON).retrieve().bodyToMono(String.class),
-                    webClient, "GitHub Advisory API request for " + cveId);
+            raw = webClient.execute(client -> client.get().uri("/advisories?cve_id=" + cveId)
+                            .accept(MediaType.APPLICATION_JSON).retrieve().bodyToMono(String.class));
         } catch (WebClientResponseException e) {
             if (e.getRawStatusCode() == 404) {
                 return IntelFragment.notFound(name(), e.getResponseBodyAsString());

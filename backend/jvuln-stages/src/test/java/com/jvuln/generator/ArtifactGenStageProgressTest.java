@@ -14,6 +14,7 @@ import com.jvuln.store.WorkspaceManager;
 import com.jvuln.store.entity.JavaProfile;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -36,6 +37,7 @@ class ArtifactGenStageProgressTest {
     private final Queue<LlmResponse> responses = new ArrayDeque<>();
     private final LlmClient llm = mock(LlmClient.class);
     private final ValidationEngine validation = mock(ValidationEngine.class);
+    private final Queue<VerificationReview> reviewResults = new ArrayDeque<>();
 
     @Test
     void stageReadsReferencesForMoreThanThreeTurnsBeforeWriting() throws Exception {
@@ -62,10 +64,103 @@ class ArtifactGenStageProgressTest {
         assertTrue(result.isSuccess(), result.getErrorMessage());
         assertTrue(Files.exists(ctx.getWorkspacePath().resolve("poc/exploit.sh")));
         assertTrue(responses.isEmpty());
-        verify(validation, times(1)).validateArtifacts(any(), eq("full"));
+        verify(validation, times(2)).validateArtifacts(any(), eq("full"));
         JsonNode output = mapper.readTree(ctx.getWorkspacePath().resolve("stages/4_artifacts.json").toFile());
         assertEquals(11, output.path("agentTurns").asInt());
         assertFalse(output.has("abortReason"));
+    }
+
+    @Test
+    void reviewerRejectionAllowsAnotherWriteAndFreshValidation() throws Exception {
+        PipelineContext ctx = pipelineContext();
+        responses.add(toolResponse("submit_plan", planInput()));
+        responses.add(toolResponse("write_files", writeInput("#!/bin/bash\n# first candidate\n")));
+        responses.add(new LlmResponse("", 0, 0, "test", "tool_calls", java.util.Arrays.asList(
+                LlmRequest.ContentBlock.toolUse("finish-for-review", "finish", mapper.createObjectNode().put("poc_status", "verified")),
+                LlmRequest.ContentBlock.toolUse("after-finish-tool", "read_log", mapper.createObjectNode().put("path", "poc/missing.log")))));
+        responses.add(toolResponse("write_files", writeInput("#!/bin/bash\n# corrected candidate\n")));
+        responses.add(toolResponse("finish", mapper.createObjectNode().put("poc_status", "verified")));
+        reviewResults.add(VerificationReview.fromJson(mapper.createObjectNode().put("verdict", "unverified")
+                .put("pocStatus", "unverified").put("reason", "The first candidate did not exercise the real CVE path.")));
+        reviewResults.add(acceptedReview());
+
+        StageResult result = stage().execute(ctx);
+
+        assertTrue(result.isSuccess(), result.getErrorMessage());
+        assertTrue(responses.isEmpty());
+        assertTrue(reviewResults.isEmpty());
+        assertTrue(new String(Files.readAllBytes(ctx.getWorkspacePath().resolve("poc/exploit.sh")),
+                StandardCharsets.UTF_8).contains("corrected candidate"));
+        verify(validation, times(4)).validateArtifacts(any(), eq("full"));
+        JsonNode output = mapper.readTree(ctx.getWorkspacePath().resolve("stages/4_artifacts.json").toFile());
+        assertEquals(1, output.path("reviewRevisions").asInt());
+        assertEquals(5, output.path("agentTurns").asInt());
+        assertTrue(output.path("validation").path("pocVerified").asBoolean());
+        String transcript = new String(Files.readAllBytes(ctx.getWorkspacePath().resolve("stages/4_transcript.jsonl")),
+                StandardCharsets.UTF_8);
+        assertTrue(transcript.contains("finish() already reviewed this batch"));
+        ArgumentCaptor<LlmRequest> requests = ArgumentCaptor.forClass(LlmRequest.class);
+        verify(llm, atLeastOnce()).chat(requests.capture());
+        assertTrue(requests.getAllValues().stream().flatMap(request -> request.getMessages().stream())
+                .map(LlmRequest.Message::getContentBlocks).filter(java.util.Objects::nonNull)
+                .flatMap(java.util.Collection::stream).anyMatch(block -> "after-finish-tool".equals(block.getToolUseId())
+                        && block.isError() && block.getToolResultContent() != null));
+    }
+
+    @Test
+    void finishInAWriteBatchCannotBypassTheActualFinalExecution() throws Exception {
+        PipelineContext ctx = pipelineContext();
+        ValidationResult stub = new ValidationResult("full");
+        stub.compileOk = true;
+        stub.startupOk = true;
+        stub.recordPocExecution(0, "");
+        when(validation.validateArtifacts(any(), anyString())).thenReturn(readyValidation(), stub);
+        responses.add(toolResponse("submit_plan", planInput()));
+        responses.add(toolResponse("write_files", writeInput("#!/bin/bash\n# first candidate\n")));
+        responses.add(new LlmResponse("", 0, 0, "test", "tool_calls", java.util.Arrays.asList(
+                LlmRequest.ContentBlock.toolUse("write-stub", "write_files", writeInput("#!/bin/bash\n## noop\n")),
+                LlmRequest.ContentBlock.toolUse("claim-success", "finish", mapper.createObjectNode().put("poc_status", "verified")))));
+        for (int retry = 0; retry < GeneratorConstants.MAX_REVIEW_REVISIONS; retry++) {
+            responses.add(toolResponse("finish", mapper.createObjectNode().put("poc_status", "verified")));
+        }
+
+        StageResult result = stage().execute(ctx);
+
+        assertFalse(result.isSuccess());
+        assertTrue(result.getErrorMessage().contains("no structured execution evidence"));
+        assertTrue(responses.isEmpty());
+        verify(validation, times(6)).validateArtifacts(any(), eq("full"));
+        JsonNode output = mapper.readTree(ctx.getWorkspacePath().resolve("stages/4_artifacts.json").toFile());
+        assertEquals("unverified", output.path("pocStatus").asText());
+        assertFalse(output.path("validation").path("pocVerified").asBoolean());
+        assertTrue(output.path("validation").path("pocSteps").isEmpty());
+        assertEquals(4, output.path("reviewRevisions").asInt());
+    }
+
+    @Test
+    void failedFinalExecutionCannotReuseAnEarlierSuccessfulAutoValidation() throws Exception {
+        PipelineContext ctx = pipelineContext();
+        ValidationResult failed = new ValidationResult("full");
+        failed.compileOk = true;
+        failed.startupOk = true;
+        failed.recordPocExecution(0, "");
+        when(validation.validateArtifacts(any(), anyString())).thenReturn(readyValidation(), failed);
+        responses.add(toolResponse("submit_plan", planInput()));
+        responses.add(toolResponse("write_files", writeInput("#!/bin/bash\n## noop\n")));
+        for (int attempt = 0; attempt <= GeneratorConstants.MAX_REVIEW_REVISIONS; attempt++) {
+            responses.add(toolResponse("finish", mapper.createObjectNode().put("poc_status", "verified")));
+        }
+
+        StageResult result = stage().execute(ctx);
+
+        assertFalse(result.isSuccess());
+        assertTrue(responses.isEmpty());
+        verify(validation, times(6)).validateArtifacts(any(), eq("full"));
+        JsonNode output = mapper.readTree(ctx.getWorkspacePath().resolve("stages/4_artifacts.json").toFile());
+        assertEquals("unverified", output.path("pocStatus").asText());
+        assertFalse(output.path("validation").path("pocExecutionOk").asBoolean());
+        assertFalse(output.path("validation").path("pocVerified").asBoolean());
+        assertTrue(output.path("validation").path("pocSteps").isEmpty());
     }
 
     @Test
@@ -101,11 +196,7 @@ class ArtifactGenStageProgressTest {
             assertFalse(responses.isEmpty(), "Unexpected extra LLM turn");
             return responses.remove();
         });
-        ValidationResult passed = new ValidationResult("full");
-        passed.compileOk = true;
-        passed.startupOk = true;
-        passed.pocVerified = true;
-        when(validation.validateArtifacts(any(), anyString())).thenReturn(passed);
+        when(validation.validateArtifacts(any(), anyString())).thenAnswer(call -> readyValidation());
         return ctx;
     }
 
@@ -122,13 +213,12 @@ class ArtifactGenStageProgressTest {
         profile.setJavaHome(System.getProperty("java.home"));
         when(profiles.resolveJavaProfile(any(), any(), anyString())).thenReturn(profile);
         ReviewEngine reviewer = mock(ReviewEngine.class);
-        VerificationReview review = VerificationReview.fromJson(
-                mapper.createObjectNode().put("verdict", "verified").put("pocStatus", "verified"));
         when(reviewer.reviewGeneratedArtifacts(any(), any(), nullable(JsonNode.class),
                 anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
-                .thenReturn(review);
+                .thenAnswer(call -> reviewResults.isEmpty() ? acceptedReview() : reviewResults.remove());
         when(reviewer.mergeSummaryWithReview(any(), any())).thenAnswer(call -> call.getArgument(0));
         when(reviewer.buildFinishAcceptedMessage(any())).thenReturn("Finish accepted");
+        when(reviewer.buildReviewerFeedback(any(), anyInt())).thenReturn("Fix the missing CVE evidence and retry.");
         return new ArtifactGenStage(new PromptRegistry(), mapper, null, renderer,
                 new AgentToolExecutor(), phases, helper, validation, reviewer, memory,
                 new SkeletonWriter(), new ContextBuilder(helper, renderer, memory, mapper),
@@ -139,5 +229,36 @@ class ArtifactGenStageProgressTest {
     private LlmResponse toolResponse(String name, JsonNode input) {
         return new LlmResponse("", 0, 0, "test", "tool_calls",
                 Collections.singletonList(LlmRequest.ContentBlock.toolUse("call-" + responses.size(), name, input)));
+    }
+
+    private ObjectNode planInput() {
+        ObjectNode plan = mapper.createObjectNode().put("goal", "Build " + CVE + " reproduction environment");
+        plan.putArray("firstBatchFiles").add("poc/exploit.sh");
+        plan.putArray("validationSequence").add("compile").add("startup").add("poc");
+        return plan;
+    }
+
+    private ObjectNode writeInput(String content) {
+        ObjectNode files = mapper.createObjectNode();
+        files.putArray("files").addObject().put("path", "poc/exploit.sh").put("content", content);
+        return files;
+    }
+
+    private VerificationReview acceptedReview() {
+        ObjectNode node = mapper.createObjectNode().put("verdict", "verified").put("pocStatus", "verified")
+                .put("reason", "Observed the unique run-42 CVE effect after the payload request.");
+        node.putArray("matchedSignals").add("Unique run-42 marker from the vulnerable library path");
+        return VerificationReview.fromJson(node);
+    }
+
+    private ValidationResult readyValidation() {
+        ValidationResult passed = new ValidationResult("full");
+        passed.compileOk = true;
+        passed.startupOk = true;
+        passed.recordPocExecution(0, "##JV-STEP side=server phase=startup label=Ready\nHTTP 200\n"
+                + "##JV-STEP side=client phase=request label=Payload\nPOST /probe run-42\n"
+                + "##JV-STEP side=server phase=response label=Response\nHTTP 200 run-42\n"
+                + "##JV-STEP side=server phase=verify label=Effect\nMarker contains run-42\n");
+        return passed;
     }
 }

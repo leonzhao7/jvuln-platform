@@ -66,7 +66,7 @@ class ValidationEngine {
 
         if (shouldValidatePoc(normalized)) {
             ValidationResult pocResult = validatePoc(ctx);
-            result.mergeFrom(pocResult);
+            result.mergePocFrom(pocResult);
         }
         return result;
     }
@@ -201,30 +201,28 @@ class ValidationEngine {
                 proc.destroyForcibly();
                 proc.waitFor(5, TimeUnit.SECONDS);
                 output.await(1, TimeUnit.SECONDS);
-                return new ProcessResult(124, "TIMEOUT after " + timeoutSec + "s\n" + output.content());
+                return new ProcessResult(124, "TIMEOUT after " + timeoutSec + "s\n" + output.content(), output.isTruncated());
             }
             output.await(1, TimeUnit.SECONDS);
-            return new ProcessResult(proc.exitValue(), output.content());
+            return new ProcessResult(proc.exitValue(), output.content(), output.isTruncated());
         } catch (Exception e) {
             return new ProcessResult(-1, "Process error: " + e.getMessage());
         }
     }
 
-    private ValidationResult validatePoc(AgentContext ctx) {
+    ValidationResult validatePoc(AgentContext ctx) {
         ValidationResult result = new ValidationResult("poc");
 
         Path pocScript = ctx.cvePath.resolve("poc/exploit.sh");
         if (!Files.exists(pocScript)) {
-            result.pocVerified = false;
             result.pocMessage = "PoC script not found: poc/exploit.sh";
+            result.pocEvidenceGaps.add(result.pocMessage);
             return result;
         }
 
         ProcessResult pr = runProcess(ctx.cvePath, COMMAND_TIMEOUT, "bash", "poc/exploit.sh");
         ctx.commandHistory.add(ToolRun.command("bash poc/exploit.sh", pr.exitCode, pr.output));
-        result.pocVerified = pr.exitCode == 0;
-        result.pocMessage = truncate(pr.output, OUTPUT_TRUNCATE);
-        result.pocSteps.addAll(PocStep.parse(pr.output));
+        result.recordPocExecution(pr.exitCode, pr.output, pr.outputTruncated);
         buildTraceDigest(ctx, result);
         return result;
     }

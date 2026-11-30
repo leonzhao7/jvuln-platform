@@ -7,16 +7,14 @@ import com.jvuln.llm.LlmPromptStage;
 import com.jvuln.llm.LlmRequest;
 import com.jvuln.llm.LlmResponse;
 import com.jvuln.llm.PromptRegistry;
+import com.jvuln.llm.util.HttpUtil;
 import com.jvuln.util.RequestLogContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.client.WebClient;
-import reactor.netty.http.client.HttpClient;
 
-import java.time.Duration;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -31,24 +29,29 @@ public class PatchCommitInferer {
 
     private final LlmClient llmClient;
     private final PromptRegistry promptRegistry;
-    private final WebClient webClient;
+    private final HttpUtil.Client webClient;
     private final ObjectMapper mapper = new ObjectMapper();
 
+    public PatchCommitInferer(LlmClient llmClient, PromptRegistry promptRegistry, String token) {
+        this(llmClient, promptRegistry, token, HttpUtil.defaults());
+    }
+
+    @Autowired
     public PatchCommitInferer(LlmClient llmClient, PromptRegistry promptRegistry,
-                               @Value("${jvuln.github.token:}") String token) {
+                               @Value("${jvuln.github.token:}") String token,
+                              HttpUtil http) {
         this.llmClient = llmClient;
         this.promptRegistry = promptRegistry;
-        HttpClient httpClient = HttpClient.create().responseTimeout(Duration.ofSeconds(30));
-        WebClient.Builder builder = WebClient.builder()
-                .baseUrl("https://api.github.com")
-                .clientConnector(new ReactorClientHttpConnector(httpClient))
-                .codecs(c -> c.defaultCodecs().maxInMemorySize(5 * 1024 * 1024))
-                .filter(RequestLogContext.webRequestFilter())
-                .defaultHeader("User-Agent", "JVuln-Platform/1.0");
-        if (token != null && !token.trim().isEmpty()) {
-            builder.defaultHeader("Authorization", "Bearer " + token);
-        }
-        this.webClient = builder.build();
+        this.webClient = http.client(builder -> {
+            builder
+                    .baseUrl("https://api.github.com")
+                    .codecs(c -> c.defaultCodecs().maxInMemorySize(5 * 1024 * 1024))
+                    .filter(RequestLogContext.webRequestFilter())
+                    .defaultHeader("User-Agent", "JVuln-Platform/1.0");
+            if (token != null && !token.trim().isEmpty()) {
+                builder.defaultHeader("Authorization", "Bearer " + token);
+            }
+        });
     }
 
     /**
@@ -87,10 +90,10 @@ public class PatchCommitInferer {
     private InferenceResult tryMajor(String owner, String repo, String fixedVersion,
                                       String cveId, String description) throws Exception {
         // Resolve release tags for this version
-        String tagsJson = webClient.get()
+        String tagsJson = webClient.execute(client -> client.get()
                 .uri("/repos/" + owner + "/" + repo + "/tags?per_page=100")
                 .header("Accept", "application/vnd.github+json")
-                .retrieve().bodyToMono(String.class).block();
+                .retrieve().bodyToMono(String.class));
         if (tagsJson == null) return InferenceResult.empty();
 
         JsonNode tags = mapper.readTree(tagsJson);
@@ -117,10 +120,11 @@ public class PatchCommitInferer {
         }
 
         // Fetch compare log
-        String compareJson = webClient.get()
-                .uri("/repos/" + owner + "/" + repo + "/compare/" + prevTag + "..." + fixedTag)
+        String comparePath = "/repos/" + owner + "/" + repo + "/compare/" + prevTag + "..." + fixedTag;
+        String compareJson = webClient.execute(client -> client.get()
+                .uri(comparePath)
                 .header("Accept", "application/vnd.github+json")
-                .retrieve().bodyToMono(String.class).block();
+                .retrieve().bodyToMono(String.class));
         if (compareJson == null) return InferenceResult.empty();
 
         JsonNode compare = mapper.readTree(compareJson);

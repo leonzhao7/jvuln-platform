@@ -1,12 +1,11 @@
 package com.jvuln.generator;
 
+import com.jvuln.llm.util.HttpUtil;
 import com.jvuln.util.RequestLogContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.client.reactive.ReactorClientHttpConnector;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.client.WebClient;
-import reactor.netty.http.client.HttpClient;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -15,7 +14,6 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.Enumeration;
 import java.util.LinkedHashSet;
 import java.util.Set;
@@ -31,16 +29,18 @@ class MavenSourcePackageScanner {
     private static final String CENTRAL = "https://repo1.maven.org/maven2";
     private static final Pattern PACKAGE_DECL = Pattern.compile("^\\s*package\\s+([a-zA-Z0-9_.]+)\\s*;");
 
-    private final WebClient webClient;
+    private final HttpUtil.Client webClient;
 
     MavenSourcePackageScanner() {
-        HttpClient httpClient = HttpClient.create().responseTimeout(Duration.ofSeconds(60));
-        this.webClient = WebClient.builder()
-                .clientConnector(new ReactorClientHttpConnector(httpClient))
+        this(HttpUtil.defaults());
+    }
+
+    @Autowired
+    MavenSourcePackageScanner(HttpUtil http) {
+        this.webClient = http.client(builder -> builder
                 .codecs(c -> c.defaultCodecs().maxInMemorySize(30 * 1024 * 1024))
                 .filter(RequestLogContext.webRequestFilter())
-                .defaultHeader("User-Agent", "JVuln-Platform/1.0")
-                .build();
+                .defaultHeader("User-Agent", "JVuln-Platform/1.0"));
     }
 
     Set<String> scanPackages(String groupId, String artifactId, String version) {
@@ -106,7 +106,7 @@ class MavenSourcePackageScanner {
 
     private void downloadJar(String url, File dest) throws Exception {
         try (OutputStream os = new FileOutputStream(dest)) {
-            byte[] bytes = webClient.get().uri(url).retrieve().bodyToMono(byte[].class).block();
+            byte[] bytes = webClient.execute(client -> client.get().uri(url).retrieve().bodyToMono(byte[].class));
             if (bytes != null) os.write(bytes);
         }
     }
