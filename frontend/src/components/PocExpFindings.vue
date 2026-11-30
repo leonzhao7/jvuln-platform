@@ -9,19 +9,19 @@ const { t } = useI18n()
 const summary = computed(() => ({
   total: props.findings.length,
   downloaded: props.findings.filter(f => f.status === 'DOWNLOADED').length,
-  extracted: props.findings.filter(f => f.status === 'EXTRACTED').length,
+  extracted: props.findings.filter(f => f.status === 'EXTRACTED' || f.status === 'FETCHED').length,
   failed: props.findings.filter(f => f.status === 'FAILED').length,
 }))
 
 const statusType = (status: string) => {
-  if (status === 'DOWNLOADED' || status === 'EXTRACTED') return 'success'
+  if (status === 'DOWNLOADED' || status === 'EXTRACTED' || status === 'FETCHED') return 'success'
   if (status === 'FAILED') return 'danger'
   if (status === 'MINERU_NOT_CONFIGURED') return 'warning'
   return 'info'
 }
 
 const statusLabel = (status: string) => {
-  const known = ['DISCOVERED', 'DOWNLOADED', 'EXTRACTED', 'FAILED', 'MINERU_NOT_CONFIGURED']
+  const known = ['DISCOVERED', 'DOWNLOADED', 'EXTRACTED', 'FETCHED', 'FAILED', 'MINERU_NOT_CONFIGURED']
   return known.includes(status) ? t(`analysis.pocExp.status.${status}`) : status
 }
 </script>

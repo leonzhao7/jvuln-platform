@@ -41,22 +41,26 @@ const render = async (findings, searchStatus) => {
   return renderToString(app)
 }
 
-test('shows discovered GitHub references even when downloads fail, alongside extracted pages', async () => {
+test('shows failed GitHub downloads alongside extracted and directly downloaded pages', async () => {
   const html = await render([
     { title: 'Public GitHub PoC', url: 'https://github.com/example/poc', source: 'TAVILY_POC',
       status: 'FAILED', errorMessage: '415 Unsupported Media Type', searchExcerpt: 'A public project' },
     { title: 'Reproduction article', url: 'https://example.org/article', source: 'TAVILY_POC',
       status: 'EXTRACTED', summary: 'Extracted reproduction steps' },
+    { title: 'Full reproduction page', url: 'https://example.org/full-page', source: 'TAVILY_POC',
+      status: 'FETCHED', summary: 'Saved after MinerU rejected the URL' },
   ])
 
   assert.match(html, /Tavily PoC\/EXP Search Results/)
-  assert.match(html, /2 results · 0 repositories downloaded · 1 pages extracted · 1 retrieval failures/)
+  assert.match(html, /3 results · 0 repositories downloaded · 2 pages saved · 1 retrieval failures/)
   assert.match(html, /https:\/\/github.com\/example\/poc/)
   assert.match(html, /Public GitHub PoC/)
   assert.match(html, /Retrieval failed/)
   assert.match(html, /415 Unsupported Media Type/)
   assert.match(html, /Reproduction article/)
   assert.match(html, /Page extracted/)
+  assert.match(html, /Full reproduction page/)
+  assert.match(html, /Full page saved/)
 })
 
 test('keeps tasks without Tavily findings compatible', async () => {

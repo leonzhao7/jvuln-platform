@@ -121,11 +121,12 @@ const zhCN = {
       searchRetryHint: '可从第 1 阶段重新运行，以再次搜索。',
       searchNotConfigured: '已跳过 Tavily 搜索，请在设置页配置服务凭据。',
       searchEmpty: 'Tavily 搜索已完成，未找到公开 PoC/EXP 参考资料。',
-      summary: '共 {total} 条 · 已下载 {downloaded} 个仓库 · 已提取 {extracted} 篇正文 · {failed} 条获取失败',
+      summary: '共 {total} 条 · 已下载 {downloaded} 个仓库 · 已保存 {extracted} 篇正文 · {failed} 条获取失败',
       status: {
         DISCOVERED: '已找到',
         DOWNLOADED: '仓库已下载',
         EXTRACTED: '正文已提取',
+        FETCHED: '网页全文已保存',
         FAILED: '材料获取失败',
         MINERU_NOT_CONFIGURED: '待配置 MinerU',
       },

@@ -121,11 +121,12 @@ const enUS = {
       searchRetryHint: 'Rerun Stage 1 to search again.',
       searchNotConfigured: 'Tavily search was skipped. Configure its credentials in Settings.',
       searchEmpty: 'Tavily search completed without finding public PoC/EXP references.',
-      summary: '{total} results · {downloaded} repositories downloaded · {extracted} pages extracted · {failed} retrieval failures',
+      summary: '{total} results · {downloaded} repositories downloaded · {extracted} pages saved · {failed} retrieval failures',
       status: {
         DISCOVERED: 'Found',
         DOWNLOADED: 'Repository downloaded',
         EXTRACTED: 'Page extracted',
+        FETCHED: 'Full page saved',
         FAILED: 'Retrieval failed',
         MINERU_NOT_CONFIGURED: 'Configure MinerU',
       },
