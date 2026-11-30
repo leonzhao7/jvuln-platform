@@ -24,7 +24,6 @@ import java.util.Map;
 public class ReportGenerationStage implements Stage {
 
     private static final Logger log = LoggerFactory.getLogger(ReportGenerationStage.class);
-    private static final int MAX_RETRIES = 2;
     private static final String TASK_PROMPT =
             "为下面提供的 CVE 生成漏洞分析报告，严格遵循系统提示中的固定中文结构，只输出报告 Markdown 本身。";
 
@@ -77,9 +76,9 @@ public class ReportGenerationStage implements Stage {
             String template = promptRegistry.getPrompt("current/report-user");
             String userPrompt = promptRegistry.render(template, vars);
 
-            String report = callWithRetry(ctx, userPrompt);
+            String report = generateReport(ctx, userPrompt);
             if (report == null || report.trim().isEmpty()) {
-                return StageResult.failure(5, name(), "Report generation returned empty output after retries.");
+                return StageResult.failure(5, name(), "Report generation returned empty output.");
             }
 
             Path reportFile = ctx.getWorkspacePath().resolve("report/report.md");
@@ -116,31 +115,11 @@ public class ReportGenerationStage implements Stage {
         }
     }
 
-    private String callWithRetry(PipelineContext ctx, String userPrompt) throws Exception {
-        Exception last = null;
-        for (int attempt = 1; attempt <= MAX_RETRIES + 1; attempt++) {
-            try {
-                LlmRequest request = LlmRequest.generation(
-                        LlmPromptStage.REPORT_GENERATION, TASK_PROMPT, userPrompt);
-                LlmResponse response = ctx.getLlmClient().chat(request);
-                String content = response == null ? null : response.getContent();
-                String stripped = stripMarkdownFence(content);
-                if (stripped != null && !stripped.trim().isEmpty()) {
-                    return stripped;
-                }
-                log.warn("Stage 5 attempt {} produced empty content.", attempt);
-            } catch (Exception e) {
-                last = e;
-                log.warn("Stage 5 attempt {} failed: {}", attempt, e.getMessage());
-            }
-            if (attempt <= MAX_RETRIES) {
-                Thread.sleep(2000L * attempt);
-            }
-        }
-        if (last != null) {
-            throw last;
-        }
-        return null;
+    private String generateReport(PipelineContext ctx, String userPrompt) {
+        LlmRequest request = LlmRequest.generation(
+                LlmPromptStage.REPORT_GENERATION, TASK_PROMPT, userPrompt);
+        LlmResponse response = ctx.getLlmClient().chat(request);
+        return response == null ? null : stripMarkdownFence(response.getContent());
     }
 
     /**
