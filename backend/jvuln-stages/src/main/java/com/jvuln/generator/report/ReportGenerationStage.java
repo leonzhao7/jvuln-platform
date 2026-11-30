@@ -70,7 +70,7 @@ public class ReportGenerationStage implements Stage {
             vars.put("vulnerability_facts", dataExtractor.extractVulnerabilityFacts(stage2));
             vars.put("trigger_chain", dataExtractor.extractTriggerChain(stage3));
             vars.put("root_cause", dataExtractor.extractRootCause(stage3));
-            vars.put("patch_diff", dataExtractor.extractDiff(ctx, stage4, 40 * 1024));
+            vars.put("patch_diff", dataExtractor.extractDiff(ctx, stage2, 40 * 1024));
             vars.put("artifact", dataExtractor.extractArtifact(stage1));
             vars.put("generated_files", generatedFileReader.readGeneratedFiles(ctx.getWorkspacePath()));
 
