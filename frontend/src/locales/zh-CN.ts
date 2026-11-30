@@ -395,6 +395,8 @@ const zhCN = {
     useProxy: '是否使用代理',
     connectTimeout: '连接超时（毫秒）',
     readTimeout: '读取超时（毫秒）',
+    browserRetries: '浏览器重试次数',
+    invalidBrowserRetries: '请填写 0–10 之间的浏览器重试次数',
     proxyType: '代理类型',
     proxyHost: '代理主机',
     proxyHostPlaceholder: '例如 127.0.0.1',

@@ -395,6 +395,8 @@ const enUS = {
     useProxy: 'Use Proxy',
     connectTimeout: 'Connect Timeout (ms)',
     readTimeout: 'Read Timeout (ms)',
+    browserRetries: 'Browser Retries',
+    invalidBrowserRetries: 'Enter a browser retry count between 0 and 10',
     proxyType: 'Proxy Type',
     proxyHost: 'Proxy Host',
     proxyHostPlaceholder: 'e.g. 127.0.0.1',

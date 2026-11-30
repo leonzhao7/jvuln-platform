@@ -283,6 +283,7 @@ const emptyProxyForm = (): ProxySettings => ({
   urlConnectTimeout: 5000,
   urlReadTimeout: 8000,
   llmTimeout: 300000,
+  httpMaxRetries: 3,
 })
 
 const proxyForm = ref<ProxySettings>(emptyProxyForm())
@@ -316,20 +317,31 @@ const setProxyScope = (scope: 'url' | 'llm', enabled: boolean) => {
   proxyForm.value.proxyScope = [...scopes].join(',') || 'none'
 }
 
+const proxyLoading = ref(false)
+const proxyLoaded = ref(false)
 const proxySaving = ref(false)
 const proxyTesting = ref(false)
 const proxyTestResult = ref<{ ok: boolean; message?: string; error?: string } | null>(null)
 
 const loadProxy = async () => {
+  proxyLoading.value = true
   try {
     const s = await api.getProxySettings()
     proxyForm.value = { ...emptyProxyForm(), ...s }
+    proxyLoaded.value = true
   } catch {
     ElMessage.error(t('proxy.loadFailed'))
+  } finally {
+    proxyLoading.value = false
   }
 }
 
 const saveProxy = async () => {
+  const retries = proxyForm.value.httpMaxRetries
+  if (retries === undefined || !Number.isInteger(retries) || retries < 0 || retries > 10) {
+    ElMessage.error(t('proxy.invalidBrowserRetries'))
+    return
+  }
   if (proxyForm.value.proxyType !== 'NONE'
       && (!proxyForm.value.proxyHost || !proxyForm.value.proxyPort)) {
     ElMessage.error(t('proxy.hostPortRequired'))
@@ -683,7 +695,7 @@ onMounted(() => {
       </template>
     </el-dialog>
 
-    <section :aria-label="t('proxy.sectionTitle')">
+    <section :aria-label="t('proxy.sectionTitle')" v-loading="proxyLoading || proxySaving">
       <el-card class="jv-settings-card jv-connection-card">
         <template #header>
           <div class="jv-card-head">
@@ -741,11 +753,14 @@ onMounted(() => {
           <el-form-item v-for="field in panel.fields" :key="field.key" :label="t(field.label)">
             <el-input-number v-model="proxyForm[field.key]" :min="1" :max="2147483647" :precision="0" />
           </el-form-item>
+          <el-form-item v-if="panel.scope === 'url'" :label="t('proxy.browserRetries')" class="jv-connection-retries">
+            <el-input-number v-model="proxyForm.httpMaxRetries" :min="0" :max="10" :precision="0" />
+          </el-form-item>
         </el-form>
       </el-card>
 
       <div class="jv-connection-actions">
-        <el-button type="primary" :loading="proxySaving" @click="saveProxy">
+        <el-button type="primary" :loading="proxySaving" :disabled="!proxyLoaded" @click="saveProxy">
           {{ t('proxy.save') }}
         </el-button>
       </div>

@@ -505,7 +505,7 @@ PoC 验证，成功后继续执行第 5 阶段。压缩包根目录必须包含 
 
 `GET /api/http-policy`
 
-返回 `{ "timeoutMs": 300000, "maxRetries": 3 }`。超时由后端环境变量 `BROWSER_HTTP_TIMEOUT_MS` 设置，最大重试次数取自已保存的 HTTP 配置。
+返回 `{ "timeoutMs": 300000, "maxRetries": 3 }`。超时由后端环境变量 `BROWSER_HTTP_TIMEOUT_MS` 设置，最大重试次数取自 HTTP 连接面板的「浏览器重试次数」设置（0–10，不含首次请求）。
 
 #### 测试代理设置
 

@@ -129,7 +129,7 @@ export const api = {
 
   // Proxy Settings
   getProxySettings: () => http.get<ProxySettings>('/config/proxy').then(r => r.data),
-  updateProxySettings: (s: ProxySettings) => http.put<ProxySettings & { httpMaxRetries?: number }>('/config/proxy', s).then(r => {
+  updateProxySettings: (s: ProxySettings) => http.put<ProxySettings>('/config/proxy', s).then(r => {
     if (r.data.httpMaxRetries !== undefined) configureHttpRetries(r.data.httpMaxRetries)
     return r.data
   }),
@@ -174,6 +174,7 @@ export interface ProxySettings {
   urlConnectTimeout: number
   urlReadTimeout: number
   llmTimeout: number
+  httpMaxRetries?: number
 }
 
 export interface PocExpCredentialStatus {
