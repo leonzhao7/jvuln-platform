@@ -1191,6 +1191,21 @@
 .jv-field-grid.is-2 { grid-template-columns: 1fr 1fr; }
 .jv-proxy-form { max-width: 860px; }
 .jv-proxy-actions { display: flex; gap: 12px; margin-top: 8px; }
+.jv-connection-card > .el-card__body { overflow-x: auto; }
+.jv-connection-row { display: flex; align-items: center; gap: 12px; }
+.jv-connection-row > * { flex-shrink: 0; }
+.jv-connection-row .el-form-item { margin: 0; }
+.jv-connection-row .el-form-item__label { padding-bottom: 0 !important; white-space: nowrap; }
+.jv-connection-row .el-input-number { width: 140px; }
+.jv-connection-row .jv-connection-proxy-type { width: 104px; }
+.jv-connection-row .jv-connection-proxy-host { width: 160px; }
+.jv-connection-row .jv-connection-proxy-port { width: 100px; }
+.jv-connection-row .jv-test-result {
+  display: flex; align-items: center; gap: 8px;
+  margin: 0; padding: 6px 10px; white-space: nowrap;
+}
+.jv-connection-row .jv-test-label { margin: 0; }
+.jv-connection-actions { display: flex; justify-content: flex-end; margin-top: 16px; }
 .jv-credential-description { max-width: 860px; margin: 0 0 20px; color: var(--ink-2); font-size: 13px; line-height: 1.6; }
 .jv-credential-label { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
 .jv-credential-clear { margin-top: 8px; }

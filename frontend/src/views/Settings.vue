@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import {
   api, type LlmConfig, type JavaProfile, type ProxySettings,
   type PocExpCredentialStatus,
@@ -7,7 +7,7 @@ import {
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from '../i18n'
 import {
-  BrainCircuit, Coffee, KeyRound, Network, Plus, Plug, Pencil, Trash2,
+  BrainCircuit, Cable, Coffee, KeyRound, Network, Plus, Plug, Pencil, Trash2,
   CheckCircle2, XCircle, SlidersHorizontal,
 } from 'lucide-vue-next'
 
@@ -286,7 +286,36 @@ const emptyProxyForm = (): ProxySettings => ({
 })
 
 const proxyForm = ref<ProxySettings>(emptyProxyForm())
-const proxyScopeList = ref<string[]>(['url'])
+const proxyScopeList = computed(() => {
+  const scope = proxyForm.value.proxyScope?.trim().toLowerCase()
+  return !scope || scope === 'all' ? ['url', 'llm'] : scope.split(/[,\s]+/)
+})
+
+const proxyTypes = ['SOCKS5', 'SOCKS4', 'HTTP'] as const
+const proxyAvailable = computed(() => proxyForm.value.proxyType !== 'NONE')
+const connectionPanels = [
+  {
+    scope: 'url',
+    title: 'proxy.httpConnection',
+    fields: [
+      { key: 'urlConnectTimeout', label: 'proxy.connectTimeout' },
+      { key: 'urlReadTimeout', label: 'proxy.readTimeout' },
+    ],
+  },
+  {
+    scope: 'llm',
+    title: 'proxy.llmConnection',
+    fields: [{ key: 'llmTimeout', label: 'proxy.readTimeout' }],
+  },
+] as const
+
+const setProxyScope = (scope: 'url' | 'llm', enabled: boolean) => {
+  const scopes = new Set(proxyScopeList.value.filter(item => item === 'url' || item === 'llm'))
+  if (enabled) scopes.add(scope)
+  else scopes.delete(scope)
+  proxyForm.value.proxyScope = [...scopes].join(',') || 'none'
+}
+
 const proxySaving = ref(false)
 const proxyTesting = ref(false)
 const proxyTestResult = ref<{ ok: boolean; message?: string; error?: string } | null>(null)
@@ -295,8 +324,6 @@ const loadProxy = async () => {
   try {
     const s = await api.getProxySettings()
     proxyForm.value = { ...emptyProxyForm(), ...s }
-    proxyScopeList.value = (proxyForm.value.proxyScope || '')
-      .split(',').map(x => x.trim()).filter(Boolean)
   } catch {
     ElMessage.error(t('proxy.loadFailed'))
   }
@@ -310,11 +337,8 @@ const saveProxy = async () => {
   }
   proxySaving.value = true
   try {
-    proxyForm.value.proxyScope = proxyScopeList.value.join(',')
     const s = await api.updateProxySettings(proxyForm.value)
     proxyForm.value = { ...emptyProxyForm(), ...s }
-    proxyScopeList.value = (proxyForm.value.proxyScope || '')
-      .split(',').map(x => x.trim()).filter(Boolean)
     ElMessage.success(t('proxy.saveSuccess'))
   } catch (e: any) {
     ElMessage.error(e.response?.data?.error ?? t('proxy.saveFailed'))
@@ -332,7 +356,6 @@ const testProxy = async () => {
   proxyTesting.value = true
   proxyTestResult.value = null
   try {
-    proxyForm.value.proxyScope = proxyScopeList.value.join(',')
     proxyTestResult.value = await api.testProxy(proxyForm.value)
   } catch (e: any) {
     proxyTestResult.value = { ok: false, error: e.response?.data?.error ?? e.message }
@@ -660,81 +683,72 @@ onMounted(() => {
       </template>
     </el-dialog>
 
-    <!-- Proxy & Timeouts -->
-    <el-card class="jv-settings-card">
-      <template #header>
-        <div class="jv-card-head">
-          <span class="jv-panel-head-icon"><Network :size="14" :stroke-width="2" /></span>
-          <span class="jv-panel-head-title">{{ t('proxy.title') }}</span>
-        </div>
-      </template>
+    <section :aria-label="t('proxy.sectionTitle')">
+      <el-card class="jv-settings-card jv-connection-card">
+        <template #header>
+          <div class="jv-card-head">
+            <span class="jv-panel-head-icon"><Network :size="14" :stroke-width="2" /></span>
+            <span class="jv-panel-head-title">{{ t('proxy.title') }}</span>
+          </div>
+        </template>
 
-      <el-form :model="proxyForm" label-position="top" class="jv-proxy-form">
-        <div class="jv-field-grid">
+        <el-form :model="proxyForm" label-position="left" class="jv-connection-row" @submit.prevent>
           <el-form-item :label="t('proxy.proxyType')">
-            <el-select v-model="proxyForm.proxyType" style="width:100%" :teleported="false">
+            <el-select v-model="proxyForm.proxyType" class="jv-connection-proxy-type">
               <el-option label="NONE" value="NONE" />
-              <el-option label="SOCKS5" value="SOCKS5" />
-              <el-option label="SOCKS4" value="SOCKS4" />
-              <el-option label="HTTP" value="HTTP" />
+              <el-option v-for="type in proxyTypes" :key="type" :label="type" :value="type" />
             </el-select>
           </el-form-item>
-
           <el-form-item :label="t('proxy.proxyHost')">
-            <el-input v-model="proxyForm.proxyHost" :placeholder="t('proxy.proxyHostPlaceholder')"
-              :disabled="proxyForm.proxyType === 'NONE'" />
+            <el-input v-model="proxyForm.proxyHost" class="jv-connection-proxy-host"
+              :placeholder="t('proxy.proxyHostPlaceholder')" :disabled="!proxyAvailable" />
           </el-form-item>
-
           <el-form-item :label="t('proxy.proxyPort')">
-            <el-input v-model.number="proxyForm.proxyPort" type="number" :placeholder="t('proxy.proxyPortPlaceholder')"
-              :disabled="proxyForm.proxyType === 'NONE'" />
+            <el-input v-model.number="proxyForm.proxyPort" class="jv-connection-proxy-port"
+              type="number" :min="1" :max="65535" :placeholder="t('proxy.proxyPortPlaceholder')"
+              :disabled="!proxyAvailable" />
           </el-form-item>
-        </div>
-
-        <el-form-item :label="t('proxy.proxyScope')">
-          <el-checkbox-group v-model="proxyScopeList" :disabled="proxyForm.proxyType === 'NONE'">
-            <el-checkbox label="llm">{{ t('proxy.scopeLlm') }}</el-checkbox>
-            <el-checkbox label="url">{{ t('proxy.scopeUrl') }}</el-checkbox>
-          </el-checkbox-group>
-        </el-form-item>
-
-        <div class="jv-field-grid">
-          <el-form-item :label="t('proxy.urlConnectTimeout')">
-            <el-input v-model.number="proxyForm.urlConnectTimeout" type="number" />
-          </el-form-item>
-
-          <el-form-item :label="t('proxy.urlReadTimeout')">
-            <el-input v-model.number="proxyForm.urlReadTimeout" type="number" />
-          </el-form-item>
-
-          <el-form-item :label="t('proxy.llmTimeout')">
-            <el-input v-model.number="proxyForm.llmTimeout" type="number" />
-          </el-form-item>
-        </div>
-
-        <div class="jv-proxy-actions">
-          <el-button type="primary" :loading="proxySaving" @click="saveProxy">{{ t('proxy.save') }}</el-button>
-          <el-button :loading="proxyTesting" @click="testProxy">
+          <el-button :loading="proxyTesting" :disabled="!proxyAvailable" @click="testProxy">
             <Plug v-if="!proxyTesting" :size="13" :stroke-width="2.2" style="margin-right:6px" />
             {{ t('common.test') }}
           </el-button>
-        </div>
-      </el-form>
+          <div v-if="proxyTestResult" role="status" class="jv-test-result"
+            :class="proxyTestResult.ok ? 'jv-test-ok' : 'jv-test-fail'">
+            <span class="jv-test-label">
+              <CheckCircle2 v-if="proxyTestResult.ok" :size="13" :stroke-width="2.2" />
+              <XCircle v-else :size="13" :stroke-width="2.2" />
+              {{ proxyTestResult.ok ? t('proxy.testOk') : t('proxy.testFail') }}
+            </span>
+            <span v-if="proxyTestResult.message" class="jv-test-detail">{{ proxyTestResult.message }}</span>
+            <span v-if="proxyTestResult.error" class="jv-test-detail is-error">{{ proxyTestResult.error }}</span>
+          </div>
+        </el-form>
+      </el-card>
 
-      <div v-if="proxyTestResult" class="jv-test-result"
-        :class="proxyTestResult.ok ? 'jv-test-ok' : 'jv-test-fail'">
-        <span class="jv-test-label">
-          <CheckCircle2 v-if="proxyTestResult.ok" :size="13" :stroke-width="2.2" />
-          <XCircle v-else :size="13" :stroke-width="2.2" />
-          {{ proxyTestResult.ok ? t('proxy.testOk') : t('proxy.testFail') }}
-        </span>
-        <span v-if="proxyTestResult.message" class="jv-test-detail">
-          {{ proxyTestResult.message }}
-        </span>
-        <span v-if="proxyTestResult.error" class="jv-test-detail is-error">
-          {{ proxyTestResult.error }}
-        </span>
+      <el-card v-for="panel in connectionPanels" :key="panel.scope" class="jv-settings-card jv-connection-card">
+        <template #header>
+          <div class="jv-card-head">
+            <span class="jv-panel-head-icon"><Cable :size="14" :stroke-width="2" /></span>
+            <span class="jv-panel-head-title">{{ t(panel.title) }}</span>
+          </div>
+        </template>
+
+        <el-form :model="proxyForm" label-position="left" class="jv-connection-row" @submit.prevent>
+          <el-form-item :label="t('proxy.useProxy')">
+            <el-switch :model-value="proxyAvailable && proxyScopeList.includes(panel.scope)" :disabled="!proxyAvailable"
+              @update:model-value="setProxyScope(panel.scope, $event === true)" />
+          </el-form-item>
+          <el-form-item v-for="field in panel.fields" :key="field.key" :label="t(field.label)">
+            <el-input-number v-model="proxyForm[field.key]" :min="1" :max="2147483647" :precision="0" />
+          </el-form-item>
+        </el-form>
+      </el-card>
+
+      <div class="jv-connection-actions">
+        <el-button type="primary" :loading="proxySaving" @click="saveProxy">
+          {{ t('proxy.save') }}
+        </el-button>
       </div>
-    </el-card>
+    </section>
   </div>
 </template>
