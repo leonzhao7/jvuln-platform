@@ -138,6 +138,19 @@ function fixture(t) {
     }
   }
   const api = {
+    openAnalysisStream: (cveId, handlers) => {
+      const source = new FakeEventSource(`/api/analysis/${cveId}/stream`)
+      source.onopen = handlers.onOpen
+      source.onerror = event => {
+        if (!(event instanceof MessageEvent)) handlers.onDisconnect()
+      }
+      for (const type of ['stage_start', 'stage_done', 'progress', 'pipeline_done', 'error']) {
+        source.addEventListener(type, event => {
+          if (event instanceof MessageEvent) handlers.onEvent(type, event)
+        })
+      }
+      return source
+    },
     getTask: async () => taskDetail(serverStatus),
     cancelTask: async () => { calls.push('cancel'); serverStatus = 'FAILED'; return { cancelled: true } },
     rerunTask: async () => { serverStatus = 'PENDING' },
@@ -174,7 +187,6 @@ function fixture(t) {
       if (name.startsWith('highlight.js/lib/languages/')) return {}
       throw new Error(`Unexpected component import: ${name}`)
     },
-    EventSource: FakeEventSource, MessageEvent,
     setInterval: callback => { const id = ++nextTimerId; timers.set(id, callback); return id },
     clearInterval: id => timers.delete(id),
   }, { filename: filename.pathname })

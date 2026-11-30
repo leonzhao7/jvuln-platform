@@ -39,6 +39,8 @@ jvuln:
     api-key: ${LLM_API_KEY:}
     model: ${LLM_MODEL:deepseek-coder}
     endpoint: ${LLM_ENDPOINT:/v1/chat/completions}
+  http:
+    browser-timeout-ms: ${BROWSER_HTTP_TIMEOUT_MS:300000}
   optchat:
     enabled: ${OPTCHAT_ENABLED:false}
     view-bytes: ${OPTCHAT_VIEW_BYTES:32768}

@@ -12,6 +12,7 @@ import com.jvuln.store.PocExpCredentialsRepository;
 import com.jvuln.store.PocExpCredentialsService;
 import com.jvuln.store.ProxySettingsService;
 import com.jvuln.store.entity.LlmConfig;
+import com.jvuln.store.entity.ProxySettings;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -102,6 +103,34 @@ class ConfigControllerTest {
         assertEquals(Boolean.FALSE, response.getBody().get("ok"));
         assertTrue(response.getBody().get("error").toString().contains("endpoint"));
         verify(client, never()).chat(any(LlmConfigProvider.ActiveConfig.class), any(LlmRequest.class));
+    }
+
+    @Test
+    void validatesTheRetryBudgetAndServesItToTheBrowser() throws Exception {
+        ProxySettings saved = new ProxySettings();
+        saved.setHttpMaxRetries(2);
+        saved.setLlmMaxRetries(7);
+        when(proxySettings.getSettings()).thenReturn(saved);
+        when(proxySettings.updateSettings(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(controller, new HttpPolicyController(proxySettings, 45000))
+                .build();
+
+        mvc.perform(get("/api/http-policy"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.timeoutMs").value(45000))
+                .andExpect(jsonPath("$.maxRetries").value(2));
+        mvc.perform(put("/api/config/proxy").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"httpMaxRetries\":-1}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(put("/api/config/proxy").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"llmMaxRetries\":11}"))
+                .andExpect(status().isBadRequest());
+        verify(proxySettings, never()).updateSettings(any());
+        mvc.perform(put("/api/config/proxy").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"httpMaxRetries\":0,\"llmMaxRetries\":2}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.httpMaxRetries").value(0))
+                .andExpect(jsonPath("$.llmMaxRetries").value(2));
     }
 
     @Test

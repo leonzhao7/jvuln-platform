@@ -285,7 +285,7 @@ public class ConfigController {
     }
 
     @PutMapping("/proxy")
-    public ResponseEntity<ProxySettings> updateProxySettings(@RequestBody ProxySettings incoming) {
+    public ResponseEntity<ProxySettings> updateProxySettings(@Valid @RequestBody ProxySettings incoming) {
         ProxySettings updated = proxySettingsService.updateSettings(incoming);
         return ResponseEntity.ok(updated);
     }

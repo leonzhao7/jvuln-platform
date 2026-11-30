@@ -84,7 +84,7 @@ const pocExpSearchStatus = computed<PocExpSearchStatus | null>(() => {
 })
 const terminalVisible = ref(false)
 const collapsedStages = ref(new Set<number>())
-let evtSource: EventSource | null = null
+let evtSource: ReturnType<typeof api.openAnalysisStream> | null = null
 let statusPollTimer: ReturnType<typeof setInterval> | null = null
 let statusRefreshing = false
 let taskRequestId = 0
@@ -343,14 +343,7 @@ const startStream = () => {
   sseMessages.value = []
   collapsedStages.value = new Set()
   sseActive.value = true
-  const source = new EventSource(`/api/analysis/${cveId}/stream`)
-  evtSource = source
-  startStatusPolling()
-  source.onopen = () => {
-    if (evtSource === source) sseActive.value = true
-  }
-
-  const handleEvent = (type: string) => (e: MessageEvent) => {
+  const handleEvent = (type: string, e: MessageEvent) => {
     if (evtSource !== source || disposed) return
     let message = e.data ?? ''
     let stageNum = 0
@@ -371,18 +364,22 @@ const startStream = () => {
     }
   }
 
-  source.addEventListener('stage_start', handleEvent('stage_start'))
-  source.addEventListener('stage_done', handleEvent('stage_done'))
-  source.addEventListener('progress', handleEvent('progress'))
-  source.addEventListener('pipeline_done', handleEvent('pipeline_done'))
-  source.addEventListener('error', event => {
-    if (event instanceof MessageEvent) handleEvent('error')(event)
+  const source = api.openAnalysisStream(cveId, {
+    onOpen: () => {
+      if (evtSource !== source || disposed) return
+      // The server replays its progress history after a reconnect.
+      sseMessages.value = []
+      sseActive.value = true
+    },
+    onEvent: handleEvent,
+    onDisconnect: () => {
+      if (evtSource !== source || disposed) return
+      sseActive.value = false
+      void refreshRunStatus()
+    },
   })
-  source.onerror = event => {
-    if (event instanceof MessageEvent || evtSource !== source || disposed) return
-    sseActive.value = false
-    void refreshRunStatus()
-  }
+  evtSource = source
+  startStatusPolling()
 }
 
 const rerun = async (fromStage?: number, hint?: string) => {

@@ -1,6 +1,4 @@
-import axios from 'axios'
-
-const http = axios.create({ baseURL: '/api' })
+import { configureHttpRetries, http, openEventStream } from './http'
 
 export interface CveTask {
   id: number
@@ -52,6 +50,10 @@ export interface PocExpSearchStatus {
 }
 
 export const api = {
+  openAnalysisStream: (cveId: string, handlers: Parameters<typeof openEventStream>[2]) =>
+    openEventStream(`/analysis/${encodeURIComponent(cveId)}/stream`,
+      ['stage_start', 'stage_done', 'progress', 'pipeline_done', 'error'], handlers),
+
   listTasks: () => http.get<CveTask[]>('/analysis').then(r => r.data),
 
   submitTask: (cveId: string) =>
@@ -127,7 +129,10 @@ export const api = {
 
   // Proxy Settings
   getProxySettings: () => http.get<ProxySettings>('/config/proxy').then(r => r.data),
-  updateProxySettings: (s: ProxySettings) => http.put<ProxySettings>('/config/proxy', s).then(r => r.data),
+  updateProxySettings: (s: ProxySettings) => http.put<ProxySettings & { httpMaxRetries?: number }>('/config/proxy', s).then(r => {
+    if (r.data.httpMaxRetries !== undefined) configureHttpRetries(r.data.httpMaxRetries)
+    return r.data
+  }),
   testProxy: (s: ProxySettings) =>
     http.post<{ ok: boolean; message?: string; error?: string }>('/config/proxy/test', s).then(r => r.data),
 

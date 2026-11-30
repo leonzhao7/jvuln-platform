@@ -17,7 +17,8 @@ public class ProxySettingsService {
     public ProxySettings getSettings() {
         return repository.findAll().stream()
                 .findFirst()
-                .orElseGet(this::createDefaultSettings);
+                .map(ProxySettingsService::effectiveSettings)
+                .orElseGet(() -> effectiveSettings(new ProxySettings()));
     }
 
     @Transactional
@@ -28,17 +29,33 @@ public class ProxySettingsService {
 
         if (existing != null) {
             settings.setId(existing.getId());
+            if (settings.getHttpMaxRetries() == null) {
+                settings.setHttpMaxRetries(existing.getHttpMaxRetries());
+            }
+            if (settings.getLlmMaxRetries() == null) {
+                settings.setLlmMaxRetries(retryCount(existing.getLlmMaxRetries(), existing.getHttpMaxRetries()));
+            }
         }
-        return repository.save(settings);
+        return repository.save(effectiveSettings(settings));
     }
 
-    private ProxySettings createDefaultSettings() {
-        ProxySettings defaults = new ProxySettings();
-        defaults.setProxyType("NONE");
-        defaults.setProxyScope("url");
-        defaults.setUrlConnectTimeout(5000);
-        defaults.setUrlReadTimeout(8000);
-        defaults.setLlmTimeout(300000);
-        return defaults;
+    private static ProxySettings effectiveSettings(ProxySettings settings) {
+        if (settings.getUrlConnectTimeout() == null || settings.getUrlConnectTimeout() <= 0) {
+            settings.setUrlConnectTimeout(ProxySettings.DEFAULT_URL_CONNECT_TIMEOUT);
+        }
+        if (settings.getUrlReadTimeout() == null || settings.getUrlReadTimeout() <= 0) {
+            settings.setUrlReadTimeout(ProxySettings.DEFAULT_URL_READ_TIMEOUT);
+        }
+        if (settings.getLlmTimeout() == null || settings.getLlmTimeout() <= 0) {
+            settings.setLlmTimeout(ProxySettings.DEFAULT_LLM_TIMEOUT);
+        }
+        settings.setHttpMaxRetries(retryCount(settings.getHttpMaxRetries(), null));
+        settings.setLlmMaxRetries(retryCount(settings.getLlmMaxRetries(), settings.getHttpMaxRetries()));
+        return settings;
+    }
+
+    private static int retryCount(Integer configured, Integer legacy) {
+        if (configured != null) return configured;
+        return legacy == null ? ProxySettings.DEFAULT_HTTP_MAX_RETRIES : legacy;
     }
 }
