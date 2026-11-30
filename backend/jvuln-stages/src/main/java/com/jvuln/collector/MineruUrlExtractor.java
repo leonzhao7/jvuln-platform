@@ -4,7 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jvuln.store.PocExpCredentialsService;
-import com.jvuln.util.ContentHash;
+import com.jvuln.util.BoundedInput;
+import com.jvuln.util.ReferenceFiles;
 import com.jvuln.util.RequestLogContext;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,10 +17,8 @@ import org.springframework.web.reactive.function.client.WebClient;
 import reactor.netty.http.client.HttpClient;
 
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Locale;
@@ -76,7 +75,7 @@ class MineruUrlExtractor {
         byte[] zip = downloadZip(zipUrl);
         String markdown = extractFullMarkdown(zip);
         if (markdown.trim().isEmpty()) throw new IOException("MinerU result contains no full.md content");
-        String contentPath = writeMarkdown(markdown, title, url, cveRoot);
+        String contentPath = ReferenceFiles.writeMarkdown(cveRoot, url, title, markdown);
         return new ExtractionResult(markdown, contentPath);
     }
 
@@ -139,36 +138,13 @@ class MineruUrlExtractor {
                 String name = entry.getName().replace('\\', '/');
                 if (!entry.isDirectory() && ("full.md".equals(name)
                         || name.endsWith("/full.md"))) {
-                    ByteArrayOutputStream output = new ByteArrayOutputStream();
-                    byte[] buffer = new byte[8192];
-                    int count;
-                    while ((count = zip.read(buffer)) != -1) {
-                        if (output.size() + count > 8 * 1024 * 1024) {
-                            throw new IOException("MinerU Markdown output is too large");
-                        }
-                        output.write(buffer, 0, count);
-                    }
-                    return new String(output.toByteArray(), StandardCharsets.UTF_8);
+                    return new String(BoundedInput.read(zip, 8 * 1024 * 1024, entry.getSize()),
+                            StandardCharsets.UTF_8);
                 }
                 zip.closeEntry();
             }
         }
         throw new IOException("MinerU result archive does not contain full.md");
-    }
-
-    private String writeMarkdown(String markdown, String title, String url, Path cveRoot) throws IOException {
-        String fileName = ContentHash.sha256(url).substring(0, 16) + ".md";
-        Path directory = cveRoot.resolve("references/poc-exp").normalize();
-        Path target = directory.resolve(fileName).normalize();
-        if (!target.startsWith(cveRoot)) throw new SecurityException("Invalid MinerU output path");
-        Files.createDirectories(directory);
-        String safeUrl = url.replace("--", "").replace('\r', ' ').replace('\n', ' ');
-        String safeTitle = title == null ? "" : title.replace("--", "")
-                .replace('\r', ' ').replace('\n', ' ');
-        String header = "<!-- PoC/EXP source: " + safeUrl + " -->\n"
-                + "<!-- Title: " + safeTitle + " -->\n\n";
-        Files.write(target, (header + markdown).getBytes(StandardCharsets.UTF_8));
-        return cveRoot.relativize(target).toString().replace('\\', '/');
     }
 
     private String modelVersion(String url) {
