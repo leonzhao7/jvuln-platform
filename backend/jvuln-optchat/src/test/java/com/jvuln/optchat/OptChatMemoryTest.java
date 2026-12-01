@@ -3,6 +3,7 @@ package com.jvuln.optchat;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jvuln.llm.LlmCall;
+import com.jvuln.llm.LlmConversationContext;
 import com.jvuln.llm.LlmJsonCodec;
 import com.jvuln.llm.LlmPromptStage;
 import com.jvuln.llm.LlmRequest;
@@ -129,6 +130,7 @@ class OptChatMemoryTest {
         CountDownLatch release = new CountDownLatch(1);
         AtomicInteger calls = new AtomicInteger();
         OptChatMemory memory = open(input -> {
+            assertEquals(CVE, LlmConversationContext.getCveId());
             entered.countDown();
             assertTrue(release.await(5, TimeUnit.SECONDS));
             if (calls.incrementAndGet() == 1) throw new IOException("temporary provider outage");

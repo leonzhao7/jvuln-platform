@@ -4,9 +4,13 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.jvuln.store.LlmRequestLogRepository;
+import com.jvuln.store.entity.LlmRequestLog;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import reactor.core.scheduler.Schedulers;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -16,6 +20,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.function.Supplier;
 
 @Component
 public class LlmAuditLogger {
@@ -28,9 +33,35 @@ public class LlmAuditLogger {
     private static final ThreadLocal<Path> CONTEXT_DIR = new ThreadLocal<>();
 
     private final ObjectMapper prettyMapper;
+    private final LlmRequestLogRepository requestLogs;
 
     public LlmAuditLogger() {
+        this(null);
+    }
+
+    @Autowired
+    public LlmAuditLogger(LlmRequestLogRepository requestLogs) {
         this.prettyMapper = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
+        this.requestLogs = requestLogs;
+    }
+
+    LlmHttpAudit beginHttpAttempt(String model, String endpoint, String requestBody, boolean streaming, String cveId) {
+        return requestLogs == null ? null
+                : new LlmHttpAudit(model, endpoint, requestBody, streaming, cveId, prettyMapper, this::archive);
+    }
+
+    private void archive(Supplier<LlmRequestLog> entry) {
+        try {
+            Schedulers.boundedElastic().schedule(() -> {
+                try {
+                    requestLogs.save(entry.get());
+                } catch (RuntimeException e) {
+                    log.warn("Failed to persist LLM request log: {}", e.getClass().getSimpleName());
+                }
+            });
+        } catch (RuntimeException e) {
+            log.warn("Failed to schedule LLM request log: {}", e.getClass().getSimpleName());
+        }
     }
 
     public static void setContextDir(Path dir) {

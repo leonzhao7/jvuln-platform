@@ -2,7 +2,7 @@
 import { computed, ref, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n, type Locale } from './i18n'
-import { LayoutDashboard, Settings2, Plus, ShieldHalf, ChevronRight, Activity, Sun, Moon } from 'lucide-vue-next'
+import { LayoutDashboard, Settings2, Plus, ShieldHalf, ChevronRight, Activity, Sun, Moon, ScrollText } from 'lucide-vue-next'
 
 const router = useRouter()
 const route = useRoute()
@@ -28,6 +28,7 @@ onMounted(() => {
 const crumbs = computed<string[]>(() => {
   const p = route.path
   if (p === '/settings') return [t('app.settings')]
+  if (p === '/logs') return [t('app.logs')]
   if (p === '/analysis/new') return [t('app.dashboard'), t('app.newAnalysis')]
   if (route.params.cveId) {
     const tail = p.endsWith('/diff') ? ['DIFF'] : []
@@ -53,6 +54,10 @@ const crumbs = computed<string[]>(() => {
         <Plus :size="20" :stroke-width="1.9" />
         <span class="jv-rail-tip">{{ t('app.newAnalysis') }}</span>
       </div>
+      <RouterLink to="/logs" class="jv-rail-item" exact-active-class="is-active" :aria-label="t('app.logs')">
+        <ScrollText :size="19" :stroke-width="1.8" aria-hidden="true" />
+        <span class="jv-rail-tip" aria-hidden="true">{{ t('app.logs') }}</span>
+      </RouterLink>
       <div class="jv-rail-item" :class="{ 'is-active': route.path === '/settings' }" @click="router.push('/settings')">
         <Settings2 :size="19" :stroke-width="1.8" />
         <span class="jv-rail-tip">{{ t('app.settings') }}</span>

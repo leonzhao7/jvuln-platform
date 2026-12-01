@@ -48,7 +48,6 @@ public class ChatCaller extends AbstractLlmCaller {
     @Override
     public Flux<String> chatStream(LlmCall call) {
         return postSse(buildBody(call, true))
-                .flatMapIterable(this::ssePayloads)
                 .<String>handle((data, sink) -> {
                     if ("[DONE]".equals(data)) {
                         return;
@@ -81,6 +80,9 @@ public class ChatCaller extends AbstractLlmCaller {
         body.put("model", model);
         LlmRequestDefaults.apply(body, "max_tokens");
         body.put("stream", stream);
+        if (stream) {
+            body.putObject("stream_options").put("include_usage", true);
+        }
         ArrayNode messages = mapper.createArrayNode();
         addTextMessage(messages, "system", prompts.getGlobalPrompt());
         addTextMessage(messages, "system", LlmConversationContext.getRelevantDiff());

@@ -42,7 +42,6 @@ public class MessagesCaller extends AbstractLlmCaller {
     @Override
     public Flux<String> chatStream(LlmCall call) {
         return postSse(buildBody(call, true))
-                .flatMapIterable(this::ssePayloads)
                 .<String>handle((data, sink) -> {
                     if ("[DONE]".equals(data)) {
                         return;

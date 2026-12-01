@@ -7,6 +7,7 @@ import com.jvuln.llm.impl.LlmConfigProvider;
 import com.jvuln.llm.util.HttpUtil;
 import com.jvuln.util.RequestLogContext;
 import org.springframework.http.MediaType;
+import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Flux;
 
@@ -46,16 +47,11 @@ abstract class AbstractLlmCaller implements LlmProtocolCaller {
     }
 
     protected String postJson(ObjectNode body) {
+        String requestBody = body.toString();
+        String cveId = LlmConversationContext.getCveId();
         String raw;
         try {
-            raw = webClient.execute(
-                    client -> client.post()
-                            .uri(endpointUri)
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .bodyValue(body.toString())
-                            .retrieve()
-                            .bodyToMono(String.class)
-            );
+            raw = webClient.execute(client -> post(client, requestBody, false, cveId).singleOrEmpty());
         } catch (WebClientResponseException e) {
             if (auditLogger != null) {
                 auditLogger.log(model, endpointPath, body, e.getResponseBodyAsString());
@@ -69,20 +65,30 @@ abstract class AbstractLlmCaller implements LlmProtocolCaller {
     }
 
     protected Flux<String> postSse(ObjectNode body) {
-        return webClient.stream(
-                client -> client.post()
-                        .uri(endpointUri)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .accept(MediaType.TEXT_EVENT_STREAM)
-                        .bodyValue(body.toString())
-                        .retrieve()
-                        .bodyToFlux(String.class)
-        );
+        String requestBody = body.toString();
+        String cveId = LlmConversationContext.getCveId();
+        return webClient.stream(client -> post(client, requestBody, true, cveId));
     }
 
-    protected List<String> ssePayloads(String chunk) {
+    private Flux<String> post(WebClient client, String requestBody, boolean streaming, String cveId) {
+        LlmHttpAudit audit = auditLogger == null ? null
+                : auditLogger.beginHttpAttempt(model, endpointPath, requestBody, streaming, cveId);
+        WebClient.RequestBodySpec request = client.post().uri(endpointUri).contentType(MediaType.APPLICATION_JSON);
+        if (streaming) request.accept(MediaType.TEXT_EVENT_STREAM);
+        if (audit != null) request.attribute(LlmHttpAudit.ATTRIBUTE, audit);
+        WebClient.ResponseSpec response = request.bodyValue(requestBody).retrieve();
+        Flux<String> result = streaming ? response.bodyToFlux(String.class).flatMapIterable(this::ssePayloads)
+                : response.bodyToMono(String.class).flux();
+        return audit == null ? result : audit.observe(result);
+    }
+
+    private List<String> ssePayloads(String chunk) {
         if (chunk == null || chunk.trim().isEmpty()) {
             return Collections.emptyList();
+        }
+        String trimmed = chunk.trim();
+        if (trimmed.startsWith("{")) {
+            return Collections.singletonList(trimmed);
         }
         List<String> payloads = new ArrayList<>();
         String[] lines = chunk.split("\\r?\\n");
@@ -128,6 +134,7 @@ abstract class AbstractLlmCaller implements LlmProtocolCaller {
     private HttpUtil.Client buildWebClient(HttpUtil http, String apiKey, boolean messagesHeaders, String userAgent) {
         return http.llmClient(builder -> {
             builder.filter(RequestLogContext.llmRequestFilter(model, endpointPath))
+                    .filter(LlmHttpAudit::capture)
                     .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(10 * 1024 * 1024));
             if (userAgent != null && !userAgent.trim().isEmpty()) {
                 builder.defaultHeader("User-Agent", userAgent);

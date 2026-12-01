@@ -8,7 +8,7 @@
 ### 认证与权限
 
 - 所有 `/api/**` 请求需要 HTTP Basic Authentication。
-- `/api/analysis/**` 需要 `USER` 角色；`/api/config/**` 需要 `ADMIN` 角色。
+- `/api/analysis/**` 需要 `USER` 角色；`/api/config/**` 和 `/api/logs/**` 需要 `ADMIN` 角色。
 - 默认用户名为 `admin`，密码由 `ADMIN_PASSWORD` 环境变量提供；未设置时为
   `changeme`（仅适用于开发环境）。
 - 示例请求中的 `${AUTH}` 表示 `-u admin:<密码>`。
@@ -530,6 +530,22 @@ PoC 验证，成功后继续执行第 5 阶段。压缩包根目录必须包含 
 ```json
 { "ok": false, "error": "代理未启用" }
 ```
+
+## LLM 请求日志
+
+- `GET /api/logs/llm?page=1&size=10` 返回 `{ "items": [...], "total": 0 }`，按请求开始时间倒序排列。
+  日志页面每页显示 10 条。API 的 `page` 从 1 开始，`size` 为 1–100，未指定时为 20。
+  列表包含 `id`、`startedAt`、`durationMs`、`cveId`、`model`、
+  `endpoint`、`streaming`、`httpStatus`、`outcome`、`errorType`、`requestTokens`、`responseTokens` 和 `cachedTokens`。
+  `cveId` 为发起调用时关联的任务编号。无关联任务或旧日志未记录时为 `null`。
+  `requestTokens` 为输入总量，`responseTokens` 为输出量，`cachedTokens` 为输入中命中缓存的数量。
+  未上报的计数和旧日志中未记录的计数为 `null`。
+- `GET /api/logs/llm/{id}` 额外返回 `requestBody`、`responseBody` 和 `responseTruncated`。
+  正文以字符串返回，流式响应保留 SSE 原文。未收到 HTTP 响应时，`httpStatus` 和 `responseBody` 为
+  `null`。响应超过 10 MiB 时只保留前 10 MiB。
+
+每次 HTTP 尝试单独记录，结果为 `COMPLETED`、`FAILED` 或 `CANCELLED`。日志在请求结束后写入数据库，
+只记录正文和上述元数据，不存储鉴权请求头。旧任务工作区中的审计文件不会导入此列表。
 
 ## CORS 与限制
 

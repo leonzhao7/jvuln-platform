@@ -1,5 +1,6 @@
 package com.jvuln.config;
 
+import org.springframework.boot.autoconfigure.security.servlet.PathRequest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -35,8 +36,9 @@ public class SecurityConfig {
                 .antMatchers("/actuator/health").permitAll()
                 // 分析相关 API 需要 USER 角色
                 .antMatchers("/api/analysis/**").hasRole("USER")
-                // 配置相关 API 需要 ADMIN 角色
-                .antMatchers("/api/config/**").hasRole("ADMIN")
+                // 配置和 LLM 日志 API 需要 ADMIN 角色
+                .antMatchers("/api/config/**", "/api/logs/**").hasRole("ADMIN")
+                .requestMatchers(PathRequest.toH2Console()).hasRole("ADMIN")
                 // 其他请求需要认证
                 .anyRequest().authenticated()
             .and()

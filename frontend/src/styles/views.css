@@ -351,7 +351,7 @@
   font-family: var(--font-display); font-weight: 700;
   font-size: clamp(1.4rem, 3vw, 2.15rem); line-height: 1;
   letter-spacing: -.045em; margin: 0;
-  background: linear-gradient(100deg, var(--text-on-brand) 0%, var(--ink-1) 46%, var(--plasma-hi) 100%);
+  background: var(--wordmark-grad);
   -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
 }
 

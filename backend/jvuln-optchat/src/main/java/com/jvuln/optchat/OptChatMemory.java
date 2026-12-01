@@ -3,6 +3,7 @@ package com.jvuln.optchat;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.jvuln.llm.LlmConversationContext;
 import com.jvuln.llm.LlmRequest;
 import com.jvuln.util.TextSearch;
 import com.jvuln.util.Utf8Text;
@@ -230,7 +231,7 @@ public final class OptChatMemory implements AutoCloseable {
             }
             String source = input.getSource();
             String summary;
-            try {
+            try (LlmConversationContext.Scope ignored = LlmConversationContext.bindCve(store.cveId())) {
                 summary = Utf8Text.bytes(source) <= options.getNodeBytes() && input.getImages().isEmpty()
                         ? source : compressor.compress(input);
             } catch (OptChatCompressor.Refused refused) {

@@ -25,6 +25,28 @@ export interface StageRecord {
   errorMsg: string | null
 }
 
+export interface LlmLogSummary {
+  id: number
+  startedAt: string
+  durationMs: number
+  cveId: string | null
+  model: string | null
+  endpoint: string
+  streaming: boolean
+  httpStatus: number | null
+  outcome: 'COMPLETED' | 'FAILED' | 'CANCELLED'
+  errorType: string | null
+  requestTokens: number | null
+  responseTokens: number | null
+  cachedTokens: number | null
+}
+
+export interface LlmLogDetail extends LlmLogSummary {
+  requestBody: string
+  responseBody: string | null
+  responseTruncated: boolean
+}
+
 export interface TaskDetail {
   task: CveTask
   stages: StageRecord[]
@@ -111,6 +133,12 @@ export const api = {
 
   getPipelineLog: (cveId: string) =>
     http.get<PipelineLogEntry[]>(`/analysis/${cveId}/pipeline-log`).then(r => r.data),
+
+  listLlmLogs: (page: number, size: number, signal: AbortSignal) =>
+    http.get<{ items: LlmLogSummary[]; total: number }>('/logs/llm', { params: { page, size }, signal }).then(r => r.data),
+
+  getLlmLog: (id: number, signal: AbortSignal) =>
+    http.get<LlmLogDetail>(`/logs/llm/${id}`, { signal }).then(r => r.data),
 
   listLlmConfigs: () => http.get<LlmConfig[]>('/config/llm').then(r => r.data),
   createLlmConfig: (cfg: Omit<LlmConfig, 'id' | 'active'>) => http.post<LlmConfig>('/config/llm', cfg).then(r => r.data),

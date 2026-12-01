@@ -111,6 +111,7 @@ final class FileMemoryStore {
     List<Entry> entries() { return entries; }
     Map<MemoryPart, Node> nodes() { return nodes; }
     Path directory() { return directory; }
+    String cveId() { return cveId; }
 
     boolean exists() {
         return Files.isRegularFile(directory.resolve("log.jsonl"))
