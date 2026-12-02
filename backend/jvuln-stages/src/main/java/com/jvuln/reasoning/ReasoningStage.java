@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jvuln.llm.LlmRequest;
 import com.jvuln.llm.LlmResponse;
 import com.jvuln.llm.LlmPromptStage;
+import com.jvuln.llm.LlmJsonCompletion;
 import com.jvuln.llm.PromptRegistry;
 import com.jvuln.pipeline.model.PipelineContext;
 import com.jvuln.pipeline.model.StageResult;
@@ -73,6 +74,10 @@ public class ReasoningStage implements Stage {
         try {
             ctx.reportProgress("AI reasoning started");
             LlmResponse response = ctx.getLlmClient().chat(request);
+            if (LlmJsonCompletion.needsRecovery(request, response)) {
+                return StageResult.failure(3, name(),
+                        "LLM returned tool calls instead of the required analysis JSON");
+            }
             String content = response.getContent();
             if (content == null || content.trim().isEmpty()) {
                 return StageResult.failure(3, name(), "LLM returned empty content");

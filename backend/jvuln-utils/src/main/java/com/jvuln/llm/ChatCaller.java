@@ -92,6 +92,7 @@ public class ChatCaller extends AbstractLlmCaller {
         for (LlmRequest.Message message : request.getMessages()) {
             addHistoryMessage(messages, message);
         }
+        addTextMessage(messages, "system", LlmJsonCompletion.instructions(request));
         body.set("messages", messages);
         if (request.isJsonMode()) {
             ensureJsonMentioned(body);
@@ -128,6 +129,7 @@ public class ChatCaller extends AbstractLlmCaller {
 
     private void addTools(ObjectNode body, LlmRequest request) {
         if (!request.hasTools()) {
+            if ("none".equals(request.getToolChoice())) body.put("tool_choice", "none");
             return;
         }
         ArrayNode tools = mapper.createArrayNode();

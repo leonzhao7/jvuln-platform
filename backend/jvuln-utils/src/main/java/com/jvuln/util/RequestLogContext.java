@@ -62,6 +62,10 @@ public final class RequestLogContext {
         notifyListener(LISTENER.get(), llmMessage(model, endpoint));
     }
 
+    public static void logMessage(String message) {
+        notifyListener(LISTENER.get(), message);
+    }
+
     private static void notifyListener(Consumer<String> listener, String message) {
         if (listener != null) {
             try {

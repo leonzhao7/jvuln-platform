@@ -20,6 +20,7 @@ final class CallerTestServer implements AutoCloseable {
     private volatile String lastPath;
     private volatile String lastBody;
     private volatile Headers lastHeaders;
+    private volatile int requestCount;
 
     CallerTestServer() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -47,6 +48,10 @@ final class CallerTestServer implements AutoCloseable {
         return lastBody;
     }
 
+    int getRequestCount() {
+        return requestCount;
+    }
+
     String getLastHeader(String name) {
         Headers headers = lastHeaders;
         return headers == null ? null : headers.getFirst(name);
@@ -58,6 +63,7 @@ final class CallerTestServer implements AutoCloseable {
     }
 
     private void handle(HttpExchange exchange) throws IOException {
+        requestCount++;
         lastPath = exchange.getRequestURI().getPath();
         lastHeaders = exchange.getRequestHeaders();
         lastBody = readBody(exchange.getRequestBody());

@@ -32,7 +32,7 @@ public class LlmRequest {
         this.messages = messages;
         this.jsonMode = jsonMode;
         this.tools = tools;
-        this.toolChoice = toolChoice;
+        this.toolChoice = jsonMode && (tools == null || tools.isEmpty()) ? "none" : toolChoice;
     }
 
     public static LlmRequest reasoning(LlmPromptStage stage, String taskPrompt,

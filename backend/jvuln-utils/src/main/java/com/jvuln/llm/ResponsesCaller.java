@@ -85,6 +85,7 @@ public class ResponsesCaller extends AbstractLlmCaller {
         for (LlmRequest.Message message : request.getMessages()) {
             addHistoryItems(input, message);
         }
+        addMessageItem(input, "developer", "input_text", LlmJsonCompletion.instructions(request));
         body.set("input", input);
         return body;
     }
@@ -102,6 +103,7 @@ public class ResponsesCaller extends AbstractLlmCaller {
 
     private void addTools(ObjectNode body, LlmRequest request) {
         if (!request.hasTools()) {
+            if ("none".equals(request.getToolChoice())) body.put("tool_choice", "none");
             return;
         }
         ArrayNode tools = mapper.createArrayNode();

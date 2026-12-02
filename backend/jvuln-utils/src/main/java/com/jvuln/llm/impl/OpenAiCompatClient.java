@@ -7,10 +7,12 @@ import com.jvuln.llm.LlmCallHooks;
 import com.jvuln.llm.LlmClient;
 import com.jvuln.llm.LlmContextHook;
 import com.jvuln.llm.LlmConversationContext;
+import com.jvuln.llm.LlmJsonCompletion;
 import com.jvuln.llm.LlmProtocolCaller;
 import com.jvuln.llm.LlmRequest;
 import com.jvuln.llm.LlmResponse;
 import com.jvuln.llm.PromptManager;
+import com.jvuln.util.RequestLogContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -66,6 +68,18 @@ public class OpenAiCompatClient implements LlmClient {
     }
 
     public LlmResponse chat(LlmConfigProvider.ActiveConfig config, LlmRequest request) {
+        LlmResponse response = call(config, request);
+        if (LlmJsonCompletion.needsRecovery(request, response)
+                && !Thread.currentThread().isInterrupted()) {
+            log.info("LLM requested unavailable tools; requesting the required JSON once");
+            RequestLogContext.logMessage(
+                    "LLM requested unavailable tools; retrying JSON completion once");
+            return call(config, LlmJsonCompletion.recoveryRequest(request, response));
+        }
+        return response;
+    }
+
+    private LlmResponse call(LlmConfigProvider.ActiveConfig config, LlmRequest request) {
         LlmProtocolCaller caller = callerFactory.createCaller(config, mapper);
         log.debug("Calling {} via {}", config.getModel(), config.getEndpoint());
         LlmCallHooks.Invocation invocation = contextHooks.begin(resolveCall(request), config.getModel());

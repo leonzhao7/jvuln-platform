@@ -77,7 +77,7 @@ public class MessagesCaller extends AbstractLlmCaller {
         body.put("model", model);
         LlmRequestDefaults.apply(body, "max_tokens");
         body.put("stream", stream);
-        body.set("system", buildSystem(prompts));
+        body.set("system", buildSystem(prompts, request));
         addTools(body, request);
 
         ArrayNode messages = mapper.createArrayNode();
@@ -92,15 +92,17 @@ public class MessagesCaller extends AbstractLlmCaller {
         return body;
     }
 
-    private ArrayNode buildSystem(PromptContext prompts) {
+    private ArrayNode buildSystem(PromptContext prompts, LlmRequest request) {
         ArrayNode system = mapper.createArrayNode();
         addTextBlock(system, prompts.getGlobalPrompt());
         addTextBlock(system, prompts.getStagePrompt());
+        addTextBlock(system, LlmJsonCompletion.instructions(request));
         return system;
     }
 
     private void addTools(ObjectNode body, LlmRequest request) {
         if (!request.hasTools()) {
+            if ("none".equals(request.getToolChoice())) body.putObject("tool_choice").put("type", "none");
             return;
         }
         ArrayNode tools = mapper.createArrayNode();
