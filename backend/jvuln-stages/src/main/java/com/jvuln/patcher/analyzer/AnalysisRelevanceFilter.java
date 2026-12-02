@@ -261,8 +261,7 @@ public class AnalysisRelevanceFilter {
         }
 
         if (filtered.isEmpty()) {
-            log.warn("Analysis relevance filter returned zero files; keeping traditional results");
-            return results;
+            log.info("Analysis relevance filter judged all files irrelevant");
         }
         return filtered;
     }

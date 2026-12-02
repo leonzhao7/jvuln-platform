@@ -135,6 +135,14 @@ public class PatchAnalysisStage implements Stage {
         // ========== PART 2: CODE ANALYSIS ==========
         CodeAnalysisOutput analysisOutput = analyzeCode(ctx, cveId, rawDiff,
                 stage1Data, patchResult);
+        if (analysisOutput.results.isEmpty()) {
+            ctx.reportProgress("No relevant patch files found; stopping patch analysis");
+            String reason = analysisOutput.traditionalFileCount == 0
+                    ? "No Java files were found in the candidate fix"
+                    : "All files in the candidate fix were judged irrelevant to the CVE";
+            return StageResult.failure(2, name(),
+                    reason);
+        }
 
         // ========== BUILD COMBINED RESULT ==========
         Map<String, Object> combinedResult = buildCombinedResult(

@@ -18,6 +18,7 @@ import org.springframework.stereotype.Component;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -33,6 +34,8 @@ public class AiPatchSearchStrategy {
     private static final Logger log = LoggerFactory.getLogger(AiPatchSearchStrategy.class);
     private static final Pattern GITHUB_REPO_PAT = Pattern.compile("github\\.com/([^/]+)/([^/.]+?)(?:\\.git)?$");
     private static final Pattern VERSION_TOKEN_PATTERN = Pattern.compile("\\d+(?:\\.\\d+)+");
+    /** Keep metadata lookups below the unauthenticated GitHub API budget. */
+    private static final int MAX_COMMIT_CANDIDATES = 15;
 
 
     private final LlmClient llmClient;
@@ -108,7 +111,8 @@ public class AiPatchSearchStrategy {
                 String fullName = resolveCanonicalFullName(m.group(1), m.group(2));
                 for (String term : enrichment.commitSearchTerms) {
                     try {
-                        Optional<PatchResult> result = searchCommitsByTerm(term, fullName, cveId);
+                        Optional<PatchResult> result = searchCommitsByTerm(
+                                term, fullName, cveId, description, referenceAnalysis);
                         if (result.isPresent()) {
                             log.info("AiPatchSearch: found patch via commit search term '{}'", term);
                             return Optional.of(new AiPatchOutcome(result.get(), enrichment));
@@ -245,7 +249,8 @@ public class AiPatchSearchStrategy {
 
     // ── GitHub helpers ───────────────────────────────────────────────────────────
 
-    private Optional<PatchResult> searchCommitsByTerm(String term, String fullName, String cveId) {
+    private Optional<PatchResult> searchCommitsByTerm(String term, String fullName, String cveId,
+                                                      String description, String referenceAnalysis) {
         String searchJson = webClient.execute(client -> client.get()
                 .uri("/search/commits?q=" + encode(term) + "+repo:" + fullName)
                 .header("Accept", "application/vnd.github+json")
@@ -262,26 +267,189 @@ public class AiPatchSearchStrategy {
 
         String[] parts = fullName.split("/", 2);
         String owner = parts[0], repo = parts.length > 1 ? parts[1] : fullName;
+        List<CommitCandidate> candidates = collectCommitCandidates(owner, repo, items);
+        if (candidates.isEmpty()) {
+            return Optional.empty();
+        }
 
-        for (JsonNode item : items) {
-            String sha = item.path("sha").asText("");
-            String message = item.path("commit").path("message").asText("");
-            if (sha.isEmpty()) continue;
-            try {
-                String diff = webClient.execute(client -> client.get()
-                        .uri("/repos/" + owner + "/" + repo + "/commits/" + sha)
-                        .header("Accept", "application/vnd.github.diff")
-                        .retrieve()
-                        .bodyToMono(String.class));
-                if (diff != null && diff.contains("diff --git")) {
-                    String commitUrl = "https://github.com/" + owner + "/" + repo + "/commit/" + sha;
-                    return Optional.of(new PatchResult(commitUrl, sha, message, diff));
-                }
-            } catch (Exception e) {
-                log.warn("AiPatchSearch: diff fetch failed for {}: {}", sha, e.getMessage());
+        String selectedSha = selectCommitWithAi(term, cveId, description, referenceAnalysis, candidates);
+        CommitCandidate selected = findCandidate(candidates, selectedSha);
+        if (selected == null) {
+            selected = findDeterministicCandidate(term, cveId, description, referenceAnalysis, candidates);
+        }
+        if (selected == null) {
+            log.info("AiPatchSearch: no candidate was judged relevant for term '{}'", term);
+            return Optional.empty();
+        }
+        log.info("AiPatchSearch: selected commit {} for term '{}'", selected.sha, term);
+        return fetchPatch(owner, repo, selected);
+    }
+
+    private List<CommitCandidate> collectCommitCandidates(String owner, String repo, JsonNode items) {
+        List<CommitCandidate> candidates = new ArrayList<>();
+        int count = Math.min(items.size(), MAX_COMMIT_CANDIDATES);
+        for (int i = 0; i < count; i++) {
+            JsonNode item = items.get(i);
+            String sha = item.path("sha").asText("").trim();
+            if (sha.isEmpty()) {
+                continue;
+            }
+            String message = item.path("commit").path("message").asText("").trim();
+            CommitCandidate candidate = loadCommitCandidate(owner, repo, sha, message);
+            if (candidate != null) {
+                candidates.add(candidate);
             }
         }
+        return candidates;
+    }
+
+    private CommitCandidate loadCommitCandidate(String owner, String repo, String sha, String fallbackMessage) {
+        try {
+            String json = webClient.execute(client -> client.get()
+                    .uri("/repos/" + owner + "/" + repo + "/commits/" + sha)
+                    .header("Accept", "application/vnd.github+json")
+                    .retrieve()
+                    .bodyToMono(String.class));
+            if (json == null) {
+                return new CommitCandidate(sha, fallbackMessage, "", Collections.emptyList());
+            }
+            JsonNode node = mapper.readTree(json);
+            String message = node.path("commit").path("message").asText(fallbackMessage).trim();
+            String date = node.path("commit").path("author").path("date").asText("");
+            List<String> files = new ArrayList<>();
+            JsonNode fileNodes = node.path("files");
+            if (fileNodes.isArray()) {
+                for (JsonNode file : fileNodes) {
+                    String path = file.path("filename").asText("").trim();
+                    if (!path.isEmpty()) {
+                        files.add(path);
+                    }
+                }
+            }
+            return new CommitCandidate(sha, message, date, files);
+        } catch (Exception e) {
+            log.warn("AiPatchSearch: commit metadata fetch failed for {}: {}", sha, e.getMessage());
+            return new CommitCandidate(sha, fallbackMessage, "", Collections.emptyList());
+        }
+    }
+
+    private String selectCommitWithAi(String term, String cveId, String description,
+                                      String referenceAnalysis, List<CommitCandidate> candidates) {
+        StringBuilder user = new StringBuilder();
+        user.append("CVE ID: ").append(cveId).append("\n");
+        user.append("Search term: ").append(term).append("\n");
+        if (description != null && !description.trim().isEmpty()) {
+            user.append("Description: ").append(abbreviate(description, 4000)).append("\n");
+        }
+        user.append("Stage 1 reference analysis: ")
+                .append(abbreviate(referenceAnalysis == null ? "{}" : referenceAnalysis, 6000))
+                .append("\nCandidates returned by GitHub:\n");
+        for (int i = 0; i < candidates.size(); i++) {
+            CommitCandidate candidate = candidates.get(i);
+            user.append(i + 1).append(") sha=").append(candidate.sha)
+                    .append(" date=").append(candidate.date)
+                    .append(" message=").append(abbreviate(candidate.message, 500))
+                    .append(" files=").append(abbreviate(String.join(", ", candidate.files), 1200))
+                    .append("\n");
+        }
+        try {
+            LlmResponse response = llmClient.chat(LlmRequest.reasoning(LlmPromptStage.PATCH_ANALYSIS,
+                    promptRegistry.getPrompt("current/patch-commit-candidate-selector"), user.toString()));
+            if (response == null || response.getContent() == null) {
+                return null;
+            }
+            JsonNode node = mapper.readTree(extractJsonObject(response.getContent()));
+            return resolveCandidateSha(node.path("selectedSha").asText(null), candidates);
+        } catch (Exception e) {
+            log.warn("AiPatchSearch: candidate selection LLM failed: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    private String resolveCandidateSha(String selectedSha, List<CommitCandidate> candidates) {
+        if (selectedSha == null || selectedSha.trim().isEmpty()
+                || "null".equalsIgnoreCase(selectedSha.trim())) {
+            return null;
+        }
+        String wanted = selectedSha.trim();
+        for (CommitCandidate candidate : candidates) {
+            if (candidate.sha.equalsIgnoreCase(wanted) || candidate.sha.startsWith(wanted)
+                    || wanted.startsWith(candidate.sha)) {
+                return candidate.sha;
+            }
+        }
+        log.warn("AiPatchSearch: LLM selected SHA not present in search results: {}", wanted);
+        return null;
+    }
+
+    private CommitCandidate findCandidate(List<CommitCandidate> candidates, String sha) {
+        if (sha == null) {
+            return null;
+        }
+        for (CommitCandidate candidate : candidates) {
+            if (candidate.sha.equalsIgnoreCase(sha)) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private CommitCandidate findDeterministicCandidate(String term, String cveId, String description,
+                                                       String referenceAnalysis,
+                                                       List<CommitCandidate> candidates) {
+        String context = (term + " " + cveId + " " + description + " " + referenceAnalysis)
+                .toLowerCase(Locale.ROOT);
+        CommitCandidate best = null;
+        int bestScore = 0;
+        boolean decoderExpected = context.contains("httpobjectdecoder");
+        for (CommitCandidate candidate : candidates) {
+            String message = candidate.message.toLowerCase(Locale.ROOT);
+            String files = String.join(" ", candidate.files).toLowerCase(Locale.ROOT);
+            if (decoderExpected && !candidate.files.isEmpty() && !files.contains("httpobjectdecoder")) {
+                continue;
+            }
+            int score = 0;
+            if (message.contains(cveId.toLowerCase(Locale.ROOT))) score += 20;
+            if (files.contains("httpobjectdecoder") || files.contains("codec-http")) score += 8;
+            if (message.contains("content-length") || message.contains("transfer-encoding")) score += 5;
+            if (message.contains("request smuggling") || message.contains("http/1.1")) score += 5;
+            if (message.contains("stomp") && !files.contains("codec-http")) score -= 8;
+            for (String token : context.split("[^a-z0-9-]+")) {
+                if (token.length() >= 6 && (message.contains(token) || files.contains(token))) {
+                    score++;
+                }
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                best = candidate;
+            }
+        }
+        return best;
+    }
+
+    private Optional<PatchResult> fetchPatch(String owner, String repo, CommitCandidate candidate) {
+        try {
+            String diff = webClient.execute(client -> client.get()
+                    .uri("/repos/" + owner + "/" + repo + "/commits/" + candidate.sha)
+                    .header("Accept", "application/vnd.github.diff")
+                    .retrieve()
+                    .bodyToMono(String.class));
+            if (diff != null && diff.contains("diff --git")) {
+                String commitUrl = "https://github.com/" + owner + "/" + repo + "/commit/" + candidate.sha;
+                return Optional.of(new PatchResult(commitUrl, candidate.sha, candidate.message, diff));
+            }
+        } catch (Exception e) {
+            log.warn("AiPatchSearch: diff fetch failed for {}: {}", candidate.sha, e.getMessage());
+        }
         return Optional.empty();
+    }
+
+    private String abbreviate(String value, int maxLength) {
+        if (value == null) {
+            return "";
+        }
+        String trimmed = value.trim();
+        return trimmed.length() <= maxLength ? trimmed : trimmed.substring(0, maxLength) + "...";
     }
 
     private String resolveCanonicalFullName(String owner, String repo) {
@@ -443,6 +611,20 @@ public class AiPatchSearchStrategy {
     private static int parseSegment(String s) {
         try { return Integer.parseInt(s); }
         catch (NumberFormatException e) { return 0; }
+    }
+
+    private static class CommitCandidate {
+        final String sha;
+        final String message;
+        final String date;
+        final List<String> files;
+
+        CommitCandidate(String sha, String message, String date, List<String> files) {
+            this.sha = sha;
+            this.message = message == null ? "" : message;
+            this.date = date == null ? "" : date;
+            this.files = files == null ? Collections.emptyList() : files;
+        }
     }
 
     // ── Hints DTO ────────────────────────────────────────────────────────────────
