@@ -207,6 +207,16 @@ function fixture(t) {
   }
 }
 
+test('shows a rejected rerun without starting a progress stream', async t => {
+  const f = fixture(t)
+  f.api.rerunTask = async () => { throw { response: { status: 415 } } }
+
+  assert.equal(await f.state.rerun(3), false)
+  assert.deepEqual(f.alerts, ['analysis.rerunUnsupportedRequest'])
+  assert.equal(f.sources.length, 0)
+  assert.equal(f.timers.size, 0)
+})
+
 test('marks a failed stage completion as an error in saved and live logs', async t => {
   const records = [
     { type: 'stage_start', stageNum: 3, message: 'Vulnerability Reasoning' },

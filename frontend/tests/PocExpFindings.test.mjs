@@ -13,6 +13,7 @@ function evaluate(source, modules = {}) {
   })
   const module = { exports: {} }
   runInNewContext(outputText, {
+    URL,
     exports: module.exports,
     require: name => {
       assert.ok(name in modules, `Unexpected import: ${name}`)

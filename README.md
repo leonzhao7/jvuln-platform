@@ -82,6 +82,8 @@ Open `http://localhost:5173/settings`. The Settings page supports multiple LLM c
 
 Stage 1 can use Tavily to find public PoC/EXP references. GitHub projects are downloaded to `references/poc-repositories/`; other public pages are extracted with MinerU and saved under `references/poc-exp/`.
 
+Recognized security advisories are recorded as search results but are not downloaded into either Tavily archive. The separate advisory collection is unchanged.
+
 If MinerU rejects a page, fails, or is not configured, the platform downloads the full page directly. It saves the complete HTML/text source and readable text with code formatting preserved. Downloads are limited to 8 MiB per page; oversized responses fail instead of being truncated. Stage 1 embeds a bounded preview, and Stage 4 uses `contentPath` to read the complete text. The Markdown header identifies the saved source file. If both retrieval methods fail, their errors are recorded together.
 
 ### HTTP timeouts and retries

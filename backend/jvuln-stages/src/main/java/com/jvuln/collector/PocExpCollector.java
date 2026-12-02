@@ -4,6 +4,7 @@ import com.jvuln.store.model.EvidenceResult;
 import com.jvuln.store.model.PocExpFinding;
 import com.jvuln.store.model.PocExpSearchResult;
 import com.jvuln.util.ReferenceFiles;
+import com.jvuln.util.SecurityAdvisoryUrls;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -74,6 +75,10 @@ class PocExpCollector {
     }
 
     private PocExpFinding enrich(PocExpFinding finding, Path cveRoot, Consumer<String> progress) {
+        if (SecurityAdvisoryUrls.isKnownAdvisory(finding.getUrl())) {
+            progress.accept("Skipped Tavily archive for security advisory: " + finding.getUrl());
+            return finding.withMaterial("ADVISORY_NOT_ARCHIVED", "", "", "", "");
+        }
         try {
             if (githubDownloader.repositoryInfo(finding.getUrl()) != null) {
                 GitHubProjectDownloader.DownloadResult downloaded = githubDownloader.download(

@@ -383,9 +383,23 @@ const startStream = () => {
 }
 
 const rerun = async (fromStage?: number, hint?: string) => {
-  await api.rerunTask(cveId, fromStage, hint)
+  try {
+    await api.rerunTask(cveId, fromStage, hint)
+  } catch (e: any) {
+    const status = e?.response?.status
+    const message = e?.response?.data?.message
+    if (status === 415) {
+      ElMessage.error(t('analysis.rerunUnsupportedRequest'))
+    } else if (typeof message === 'string' && message.trim()) {
+      ElMessage.error(message)
+    } else {
+      ElMessage.error(t('analysis.rerunFailed') + (status ? ` (HTTP ${status})` : ''))
+    }
+    return false
+  }
   ElMessage.success(t('analysis.rerunStarted'))
   startStream()
+  return true
 }
 
 const cancelTask = async () => {
@@ -407,8 +421,7 @@ const retryStage4WithHint = async () => {
     ElMessage.warning(t('analysis.artifacts.hintRequired'))
     return
   }
-  await rerun(4, hint)
-  stage4Hint.value = ''
+  if (await rerun(4, hint)) stage4Hint.value = ''
 }
 
 const onStage4FileChange = (file: any) => {
@@ -699,7 +712,8 @@ const highlightFile = (path: string, code: string): string => {
 
             <!-- References by Category -->
             <PocExpFindings v-if="Array.isArray(stageData[1].pocExpFindings) || pocExpSearchStatus"
-              :findings="stageData[1].pocExpFindings ?? []" :search-status="pocExpSearchStatus" />
+              :findings="stageData[1].pocExpFindings ?? []" :search-status="pocExpSearchStatus"
+              :advisory-urls="articlesByCategory(stageData[1].articles, 'advisory').map(article => article.url)" />
 
             <div v-if="stageData[1].articles?.length" style="margin-top:20px">
               <div class="jv-section-label">{{ t('analysis.advisoryReferences') }}</div>

@@ -120,6 +120,8 @@ const zhCN = {
     stageNames: ['情报采集', '补丁分析', 'AI 推理', '产物生成', '报告生成'],
     loadFailed: '加载任务失败',
     rerunStarted: '重跑任务已启动',
+    rerunFailed: '未能启动重跑',
+    rerunUnsupportedRequest: '重跑没有启动：服务器不接受当前请求格式（HTTP 415）。',
     tabs: {
       overview: '概览',
       codeAnalysis: '代码分析',
@@ -149,6 +151,7 @@ const zhCN = {
       searchRetryHint: '可从第 1 阶段重新运行，以再次搜索。',
       searchNotConfigured: '已跳过 Tavily 搜索，请在设置页配置服务凭据。',
       searchEmpty: 'Tavily 搜索已完成，未找到公开 PoC/EXP 参考资料。',
+      advisoriesOnly: '这次搜索只返回了安全公告，已在此处隐藏。',
       summary: '共 {total} 条 · 已下载 {downloaded} 个仓库 · 已保存 {extracted} 篇正文 · {failed} 条获取失败',
       status: {
         DISCOVERED: '已找到',

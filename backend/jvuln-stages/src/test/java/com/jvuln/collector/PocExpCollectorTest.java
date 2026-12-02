@@ -12,8 +12,11 @@ import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 class PocExpCollectorTest {
 
@@ -69,6 +72,35 @@ class PocExpCollectorTest {
         assertEquals("COMPLETED", result.getSearchStatus().getStatus());
         assertEquals(1, result.getSearchStatus().getAttempts());
         verifyNoInteractions(fallback);
+    }
+
+    @Test
+    void knownAdvisoriesRemainSearchRecordsWithoutArchiving() {
+        String cveId = "CVE-2026-1000";
+        List<PocExpFinding> advisories = Arrays.asList(
+                finding("GitHub advisory", "https://github.com/advisories/GHSA-abcd-1234-5678"),
+                finding("Vendor security notices", "https://tomcat.apache.org/security-9.html#example"));
+        TavilyPocSearcher searcher = mock(TavilyPocSearcher.class);
+        when(searcher.isConfigured()).thenReturn(true);
+        when(searcher.search(eq(cveId), any())).thenReturn(PocExpSearchResult.completed(advisories, 1));
+        GitHubProjectDownloader downloader = mock(GitHubProjectDownloader.class);
+        MineruUrlExtractor mineru = mock(MineruUrlExtractor.class);
+        EvidencePageFetcher fallback = mock(EvidencePageFetcher.class);
+
+        PocExpSearchResult result = new PocExpCollector(searcher, downloader, mineru, fallback)
+                .collect(cveId, tempDir, message -> { });
+
+        assertEquals("COMPLETED", result.getSearchStatus().getStatus());
+        assertEquals(advisories.size(), result.getFindings().size());
+        for (int i = 0; i < advisories.size(); i++) {
+            PocExpFinding finding = result.getFindings().get(i);
+            assertEquals(advisories.get(i).getUrl(), finding.getUrl());
+            assertEquals(advisories.get(i).getSearchExcerpt(), finding.getSearchExcerpt());
+            assertEquals("ADVISORY_NOT_ARCHIVED", finding.getStatus());
+            assertEquals("", finding.getContentPath());
+            assertEquals("", finding.getRepositoryPath());
+        }
+        verifyNoInteractions(downloader, mineru, fallback);
     }
 
     @Test

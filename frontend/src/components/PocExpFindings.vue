@@ -4,13 +4,48 @@ import type { PocExpFinding, PocExpSearchStatus } from '../api'
 import { useI18n } from '../i18n'
 import { Bomb } from 'lucide-vue-next'
 
-const props = defineProps<{ findings: PocExpFinding[]; searchStatus?: PocExpSearchStatus | null }>()
+const props = defineProps<{
+  findings: PocExpFinding[]
+  searchStatus?: PocExpSearchStatus | null
+  advisoryUrls?: string[]
+}>()
 const { t } = useI18n()
+
+const parseReferenceUrl = (value: string) => {
+  try {
+    return new URL(value)
+  } catch {
+    return null
+  }
+}
+
+const referenceKey = (url: URL) => `${url.host}${url.pathname.replace(/\/+$/, '')}${url.search}`
+
+const displayedFindings = computed(() => {
+  const knownAdvisories = new Set((props.advisoryUrls ?? []).map(parseReferenceUrl)
+    .filter(url => url !== null).map(referenceKey))
+  return props.findings.filter(finding => {
+    if (finding.status === 'ADVISORY_NOT_ARCHIVED') return false
+    const url = parseReferenceUrl(finding.url)
+    if (!url) return true
+    if (knownAdvisories.has(referenceKey(url))) return false
+
+    const { hostname, pathname } = url
+    if (hostname === 'github.com') {
+      return !/^\/(?:advisories|[^/]+\/[^/]+\/security\/advisories)(?:\/|$)/i.test(pathname)
+    }
+    if (hostname === 'nvd.nist.gov') return !pathname.startsWith('/vuln/detail/')
+    if (hostname === 'osv.dev') return !pathname.startsWith('/vulnerability/')
+    if (hostname === 'cve.org' || hostname === 'www.cve.org') return !/^\/CVERecord\/?$/i.test(pathname)
+    return true
+  })
+})
+
 const summary = computed(() => ({
-  total: props.findings.length,
-  downloaded: props.findings.filter(f => f.status === 'DOWNLOADED').length,
-  extracted: props.findings.filter(f => f.status === 'EXTRACTED' || f.status === 'FETCHED').length,
-  failed: props.findings.filter(f => f.status === 'FAILED').length,
+  total: displayedFindings.value.length,
+  downloaded: displayedFindings.value.filter(f => f.status === 'DOWNLOADED').length,
+  extracted: displayedFindings.value.filter(f => f.status === 'EXTRACTED' || f.status === 'FETCHED').length,
+  failed: displayedFindings.value.filter(f => f.status === 'FAILED').length,
 }))
 
 const statusType = (status: string) => {
@@ -38,11 +73,14 @@ const statusLabel = (status: string) => {
     <p v-else-if="searchStatus?.status === 'NOT_CONFIGURED'" class="jv-poc-summary">
       {{ t('analysis.pocExp.searchNotConfigured') }}
     </p>
+    <p v-else-if="findings.length && !displayedFindings.length" class="jv-poc-summary">
+      {{ t('analysis.pocExp.advisoriesOnly') }}
+    </p>
     <p v-else-if="searchStatus?.status === 'COMPLETED' && !findings.length" class="jv-poc-summary">
       {{ t('analysis.pocExp.searchEmpty') }}
     </p>
-    <p v-if="findings.length" class="jv-poc-summary">{{ t('analysis.pocExp.summary', summary) }}</p>
-    <article v-for="finding in findings" :key="finding.url" class="jv-poc-finding">
+    <p v-if="displayedFindings.length" class="jv-poc-summary">{{ t('analysis.pocExp.summary', summary) }}</p>
+    <article v-for="finding in displayedFindings" :key="finding.url" class="jv-poc-finding">
       <div class="jv-poc-heading">
         <span class="jv-ref-icon"><Bomb :size="12" :stroke-width="2" /></span>
         <a :href="finding.url" target="_blank" rel="noopener noreferrer" class="jv-ref-link">

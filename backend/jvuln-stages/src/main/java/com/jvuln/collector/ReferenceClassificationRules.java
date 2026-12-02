@@ -1,6 +1,7 @@
 package com.jvuln.collector;
 
 import com.jvuln.store.model.CveIntelligence;
+import com.jvuln.util.SecurityAdvisoryUrls;
 
 import java.math.BigDecimal;
 import java.net.URI;
@@ -35,7 +36,7 @@ class ReferenceClassificationRules {
         if (isPatch(path)) {
             return decision("patch", "path.code-change", "1.00");
         }
-        if (isAdvisory(host, path)) {
+        if (SecurityAdvisoryUrls.isKnownAdvisory(uri) || isAdvisory(host, path)) {
             return decision("advisory", "host.official-advisory", "0.99");
         }
         if (isPoc(host, path)) {

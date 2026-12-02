@@ -82,6 +82,8 @@ npm run dev
 
 Stage 1 可使用 Tavily 搜索 CVE 对应的公开 PoC/EXP。GitHub 项目会下载默认分支的完整文件快照到 `references/poc-repositories/`；其他公开 URL 会提交给 MinerU 提取，并将 Markdown 保存到 `references/poc-exp/`。Stage 4 会优先参考这些材料。
 
+识别为安全公告的链接只记录搜索结果，不会下载到这两个 Tavily 资料目录。公告情报仍单独收集。
+
 MinerU 拒绝提取、处理失败或未配置时，程序会自动直接下载网页全文，保存完整 HTML/文本原文及保留代码换行的正文到 `references/poc-exp/`，界面显示「网页全文已保存」。单页下载上限为 8 MiB，超过上限会报错，不会保存截断内容。Stage 1 只嵌入正文预览；Stage 4 可通过 `contentPath` 读取完整正文，文件头同时提供原文路径。若直接下载也失败，会记录 MinerU 和下载的失败原因。
 
 Tavily 搜索遇到超时、网络异常或 HTTP 408/429/5xx 时，按「HTTP 连接」中的重试次数自动重试，采用指数退避；凭据错误等其他 HTTP 4xx 不重试。界面会显示最终失败原因和实际请求次数，并区分「搜索成功但无结果」与「未配置凭据」。搜索失败不影响 Stage 1 收集其他情报，之后可从 Stage 1 重新运行。
