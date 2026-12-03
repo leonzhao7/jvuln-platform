@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jvuln.store.model.CveIntelligence;
 import com.jvuln.store.model.SourceData;
 import com.jvuln.llm.util.HttpUtil;
-import com.jvuln.util.RequestLogContext;
+import com.jvuln.util.OsvAdvisoryClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -14,12 +14,13 @@ import org.springframework.web.reactive.function.client.WebClientResponseExcepti
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 @Component
 public class OsvSource implements IntelSource {
 
     private static final Logger log = LoggerFactory.getLogger(OsvSource.class);
-    private final HttpUtil.Client webClient;
+    private final OsvAdvisoryClient advisoryClient;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public OsvSource() {
@@ -28,8 +29,7 @@ public class OsvSource implements IntelSource {
 
     @Autowired
     public OsvSource(HttpUtil http) {
-        this.webClient = http.client(builder -> builder.baseUrl("https://api.osv.dev/v1")
-                .filter(RequestLogContext.webRequestFilter()));
+        this.advisoryClient = new OsvAdvisoryClient(http);
     }
 
     @Override
@@ -39,8 +39,7 @@ public class OsvSource implements IntelSource {
     public IntelFragment collect(String cveId) throws Exception {
         log.info("Fetching from OSV: {}", cveId);
         try {
-            String raw = webClient.execute(client -> client.get().uri("/vulns/" + cveId).retrieve()
-                    .bodyToMono(String.class));
+            String raw = advisoryClient.fetch(cveId);
             return parsePayload(raw);
         } catch (WebClientResponseException.NotFound e) {
             return IntelFragment.notFound(name(), e.getResponseBodyAsString());
@@ -64,7 +63,7 @@ public class OsvSource implements IntelSource {
             return IntelFragment.notFound(name(), raw);
         }
         String description = root.path("summary").asText(root.path("details").asText(""));
-        PackageFacts facts = packageFacts(root.path("affected"));
+        PackageFacts facts = packageFacts(root);
         List<String> fixCommits = new ArrayList<>();
         List<CveIntelligence.Article> articles = new ArrayList<>();
         for (JsonNode ref : root.path("references")) {
@@ -81,32 +80,27 @@ public class OsvSource implements IntelSource {
         return IntelFragment.success(name(), description, data, raw);
     }
 
-    private PackageFacts packageFacts(JsonNode affected) {
+    private PackageFacts packageFacts(JsonNode advisory) {
         PackageFacts facts = new PackageFacts();
-        for (JsonNode item : affected) {
-            if (!"Maven".equalsIgnoreCase(item.path("package").path("ecosystem").asText(""))) {
-                continue;
-            }
-            String packageName = item.path("package").path("name").asText("");
-            int separator = packageName.indexOf(':');
-            if (separator > 0) {
-                facts.groupId = packageName.substring(0, separator);
-                facts.artifactId = packageName.substring(separator + 1);
-            }
-            for (JsonNode range : item.path("ranges")) {
-                for (JsonNode event : range.path("events")) {
-                    if (event.has("introduced")) {
-                        facts.affectedFrom = event.path("introduced").asText("");
-                    }
-                    if (event.has("fixed")) {
-                        String fixed = event.path("fixed").asText("");
-                        if (!fixed.isEmpty() && !facts.fixedVersions.contains(fixed)) {
-                            facts.fixedVersions.add(fixed);
-                        }
+        Optional<JsonNode> affected = OsvAdvisoryClient.mavenPackage(advisory);
+        if (!affected.isPresent()) return facts;
+        JsonNode item = affected.get();
+        String packageName = item.path("package").path("name").asText();
+        int separator = packageName.indexOf(':');
+        facts.groupId = packageName.substring(0, separator);
+        facts.artifactId = packageName.substring(separator + 1);
+        for (JsonNode range : item.path("ranges")) {
+            for (JsonNode event : range.path("events")) {
+                if (event.has("introduced")) {
+                    facts.affectedFrom = event.path("introduced").asText("");
+                }
+                if (event.has("fixed")) {
+                    String fixed = event.path("fixed").asText("");
+                    if (!fixed.isEmpty() && !facts.fixedVersions.contains(fixed)) {
+                        facts.fixedVersions.add(fixed);
                     }
                 }
             }
-            break;
         }
         if (!facts.fixedVersions.isEmpty()) {
             facts.fixedVersion = facts.fixedVersions.get(0);

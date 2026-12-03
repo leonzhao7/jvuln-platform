@@ -20,6 +20,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -124,16 +125,19 @@ public class AiPatchSearchStrategy {
             }
         }
 
-        // 2. Retry maven-source-diff with AI-inferred fixed version (only if different from what we tried)
+        // 2. Retry Maven when AI corrects the artifact coordinates or fixed version.
         if (enrichment.groupId != null && !enrichment.groupId.isEmpty()
                 && enrichment.artifactId != null && !enrichment.artifactId.isEmpty()
                 && enrichment.fixedVersion != null
-                && !enrichment.fixedVersion.equals(fixedVersion)) {
+                && (!Objects.equals(enrichment.fixedVersion, fixedVersion)
+                    || !Objects.equals(enrichment.groupId, groupId)
+                    || !Objects.equals(enrichment.artifactId, artifactId))) {
             if (!isVersionAfterAffected(enrichment.fixedVersion, enrichment.affectedTo)) {
                 log.warn("AiPatchSearch: AI fixedVersion={} is not strictly after affectedTo='{}', rejecting",
                         enrichment.fixedVersion, enrichment.affectedTo);
             } else {
-                log.info("AiPatchSearch: retrying maven-source-diff with AI version={}", enrichment.fixedVersion);
+                log.info("AiPatchSearch: retrying maven-source-diff with AI artifact={}:{} version={}",
+                        enrichment.groupId, enrichment.artifactId, enrichment.fixedVersion);
                 try {
                     Optional<PatchResult> result = mavenStrategy.locateByArtifact(
                             cveId, enrichment.groupId, enrichment.artifactId, enrichment.fixedVersion);
@@ -272,9 +276,13 @@ public class AiPatchSearchStrategy {
             return Optional.empty();
         }
 
-        String selectedSha = selectCommitWithAi(term, cveId, description, referenceAnalysis, candidates);
-        CommitCandidate selected = findCandidate(candidates, selectedSha);
-        if (selected == null) {
+        CommitSelection selection = selectCommitWithAi(term, cveId, description, referenceAnalysis, candidates);
+        if (selection.status == CommitSelectionStatus.REJECTED) {
+            return Optional.empty();
+        }
+        CommitCandidate selected = findCandidate(candidates, selection.sha);
+        if (selection.status == CommitSelectionStatus.FAILED) {
+            log.warn("AiPatchSearch: AI candidate selection unavailable for term '{}', using heuristic fallback", term);
             selected = findDeterministicCandidate(term, cveId, description, referenceAnalysis, candidates);
         }
         if (selected == null) {
@@ -333,8 +341,8 @@ public class AiPatchSearchStrategy {
         }
     }
 
-    private String selectCommitWithAi(String term, String cveId, String description,
-                                      String referenceAnalysis, List<CommitCandidate> candidates) {
+    private CommitSelection selectCommitWithAi(String term, String cveId, String description,
+                                               String referenceAnalysis, List<CommitCandidate> candidates) {
         StringBuilder user = new StringBuilder();
         user.append("CVE ID: ").append(cveId).append("\n");
         user.append("Search term: ").append(term).append("\n");
@@ -355,14 +363,32 @@ public class AiPatchSearchStrategy {
         try {
             LlmResponse response = llmClient.chat(LlmRequest.reasoning(LlmPromptStage.PATCH_ANALYSIS,
                     promptRegistry.getPrompt("current/patch-commit-candidate-selector"), user.toString()));
-            if (response == null || response.getContent() == null) {
-                return null;
+            if (response == null || response.getContent() == null || response.getContent().trim().isEmpty()) {
+                log.warn("AiPatchSearch: candidate selection LLM returned an empty response");
+                return CommitSelection.failed();
             }
             JsonNode node = mapper.readTree(extractJsonObject(response.getContent()));
-            return resolveCandidateSha(node.path("selectedSha").asText(null), candidates);
+            if (node == null || !node.isObject() || !node.has("selectedSha")) {
+                log.warn("AiPatchSearch: candidate selection LLM returned no selectedSha field");
+                return CommitSelection.failed();
+            }
+            JsonNode selectedSha = node.get("selectedSha");
+            if (selectedSha.isNull()
+                    || (selectedSha.isTextual() && "null".equalsIgnoreCase(selectedSha.asText().trim()))) {
+                log.info("AiPatchSearch: AI rejected all commit candidates for term '{}'; continuing search. "
+                                + "confidence={} reasoning={}",
+                        term, node.path("confidence").asText(""), node.path("reasoning").asText(""));
+                return CommitSelection.rejected();
+            }
+            if (!selectedSha.isTextual() || selectedSha.asText().trim().isEmpty()) {
+                log.warn("AiPatchSearch: candidate selection LLM returned an invalid selectedSha field");
+                return CommitSelection.failed();
+            }
+            String resolvedSha = resolveCandidateSha(selectedSha.asText(), candidates);
+            return resolvedSha == null ? CommitSelection.failed() : CommitSelection.selected(resolvedSha);
         } catch (Exception e) {
             log.warn("AiPatchSearch: candidate selection LLM failed: {}", e.getMessage());
-            return null;
+            return CommitSelection.failed();
         }
     }
 
@@ -611,6 +637,33 @@ public class AiPatchSearchStrategy {
     private static int parseSegment(String s) {
         try { return Integer.parseInt(s); }
         catch (NumberFormatException e) { return 0; }
+    }
+
+    private enum CommitSelectionStatus {
+        SELECTED, REJECTED, FAILED
+    }
+
+    /** An explicit rejection must not be replaced by the heuristic fallback used for failed AI calls. */
+    private static class CommitSelection {
+        final CommitSelectionStatus status;
+        final String sha;
+
+        private CommitSelection(CommitSelectionStatus status, String sha) {
+            this.status = status;
+            this.sha = sha;
+        }
+
+        static CommitSelection selected(String sha) {
+            return new CommitSelection(CommitSelectionStatus.SELECTED, sha);
+        }
+
+        static CommitSelection rejected() {
+            return new CommitSelection(CommitSelectionStatus.REJECTED, null);
+        }
+
+        static CommitSelection failed() {
+            return new CommitSelection(CommitSelectionStatus.FAILED, null);
+        }
     }
 
     private static class CommitCandidate {

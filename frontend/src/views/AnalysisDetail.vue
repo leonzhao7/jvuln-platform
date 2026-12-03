@@ -110,6 +110,10 @@ const filteredDetectionPoints = computed(() => {
 })
 
 const task = computed(() => detail.value?.task)
+const stage1Description = computed(() => {
+  const taskDescription = task.value?.description?.trim()
+  return taskDescription || stageData.value[1]?.description || ''
+})
 const taskActive = computed(() =>
   task.value?.status === 'RUNNING' || task.value?.status === 'PENDING')
 const analysisActive = computed(() => taskActive.value || sseActive.value)
@@ -699,7 +703,7 @@ const highlightFile = (path: string, code: string): string => {
                 <a :href="stageData[1].sourceRepo" target="_blank">{{ stageData[1].sourceRepo }}</a>
               </el-descriptions-item>
               <el-descriptions-item :label="t('analysis.fields.description')" :span="2">
-                {{ stageData[1].description }}
+                {{ stage1Description }}
               </el-descriptions-item>
             </el-descriptions>
 

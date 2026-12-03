@@ -3,7 +3,10 @@ package com.jvuln.patcher.strategy;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.jvuln.llm.util.HttpUtil;
+import com.jvuln.util.MavenVersionUtils;
+import com.jvuln.util.OsvAdvisoryClient;
 import com.jvuln.util.RequestLogContext;
+import com.jvuln.store.model.CveIntelligence.MavenCoordinate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -54,9 +57,11 @@ public class MavenSourceDiffStrategy implements LocateStrategy {
     }
 
     private final HttpUtil.Client webClient;
+    private final OsvAdvisoryClient advisoryClient;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public MavenSourceDiffStrategy(HttpUtil http) {
+        this.advisoryClient = new OsvAdvisoryClient(http);
         this.webClient = http.client(builder -> builder
                 .codecs(c -> c.defaultCodecs().maxInMemorySize(30 * 1024 * 1024))
                 .filter(RequestLogContext.webRequestFilter())
@@ -88,6 +93,19 @@ public class MavenSourceDiffStrategy implements LocateStrategy {
      */
     public Optional<PatchResult> locateByArtifact(String cveId, String groupId, String artifactId,
                                                     String fixedVersion) throws Exception {
+        if (fixedVersion == null || fixedVersion.trim().isEmpty()) {
+            log.info("MavenSourceDiff: no fixedVersion, skipping");
+            return Optional.empty();
+        }
+        boolean lookedUpAdvisory = groupId == null || groupId.isEmpty()
+                || artifactId == null || artifactId.isEmpty();
+        if (lookedUpAdvisory) {
+            Optional<MavenCoordinate> coordinate = resolveAdvisoryCoordinate(cveId);
+            if (coordinate.isPresent()) {
+                groupId = coordinate.get().getGroupId();
+                artifactId = coordinate.get().getArtifactId();
+            }
+        }
         if ((groupId == null || groupId.isEmpty()) && artifactId != null && !artifactId.isEmpty()) {
             String resolvedGroup = inferGroupId(artifactId);
             if (resolvedGroup != null && !resolvedGroup.isEmpty()) {
@@ -99,18 +117,6 @@ public class MavenSourceDiffStrategy implements LocateStrategy {
             log.info("MavenSourceDiff: missing artifact coordinates groupId={} artifactId={}", groupId, artifactId);
             return Optional.empty();
         }
-        if (fixedVersion == null || fixedVersion.isEmpty()) {
-            log.info("MavenSourceDiff: no fixedVersion, skipping");
-            return Optional.empty();
-        }
-
-        String prevVersion = inferPrevVersion(groupId, artifactId, fixedVersion);
-        if (prevVersion == null) {
-            log.warn("MavenSourceDiff: cannot determine previous version for {}", fixedVersion);
-            return Optional.empty();
-        }
-        log.info("MavenSourceDiff: comparing {}:{} {} → {}", groupId, artifactId, prevVersion, fixedVersion);
-
         String gav = groupId + ":" + artifactId;
         List<String> candidates = new ArrayList<>();
         candidates.add(gav);
@@ -121,13 +127,50 @@ public class MavenSourceDiffStrategy implements LocateStrategy {
             if (parts.length != 2) continue;
             String g = parts[0], a = parts[1];
             try {
-                Optional<PatchResult> result = diffArtifact(cveId, g, a, prevVersion, fixedVersion);
+                Optional<PatchResult> result = locatePublishedArtifact(cveId, g, a, fixedVersion);
                 if (result.isPresent()) return result;
             } catch (Exception e) {
                 log.warn("MavenSourceDiff: artifact {} failed: {}", candidate, e.getMessage());
             }
         }
+        if (!lookedUpAdvisory) {
+            Optional<MavenCoordinate> coordinate = resolveAdvisoryCoordinate(cveId);
+            if (coordinate.isPresent() && (!groupId.equals(coordinate.get().getGroupId())
+                    || !artifactId.equals(coordinate.get().getArtifactId()))) {
+                MavenCoordinate resolved = coordinate.get();
+                return locatePublishedArtifact(cveId, resolved.getGroupId(), resolved.getArtifactId(), fixedVersion);
+            }
+        }
         return Optional.empty();
+    }
+
+    private Optional<MavenCoordinate> resolveAdvisoryCoordinate(String cveId) {
+        try {
+            Optional<MavenCoordinate> coordinate = advisoryClient.resolveMavenCoordinate(cveId);
+            coordinate.ifPresent(value -> log.info("MavenSourceDiff: advisory identified {}:{} for {}",
+                    value.getGroupId(), value.getArtifactId(), cveId));
+            return coordinate;
+        } catch (Exception e) {
+            log.warn("MavenSourceDiff: advisory coordinate lookup failed for {}: {}", cveId, e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    private Optional<PatchResult> locatePublishedArtifact(String cveId, String groupId, String artifactId,
+                                                        String fixedVersion) throws Exception {
+        List<String> versions = loadPublishedVersions(groupId, artifactId);
+        String resolvedFixedVersion = MavenVersionUtils.resolveVersion(fixedVersion, versions);
+        if (!fixedVersion.equals(resolvedFixedVersion)) {
+            log.info("MavenSourceDiff: resolved version {} to published version {} for {}:{}",
+                    fixedVersion, resolvedFixedVersion, groupId, artifactId);
+        }
+        String prevVersion = inferPrevVersion(resolvedFixedVersion, versions);
+        if (prevVersion == null) {
+            log.warn("MavenSourceDiff: cannot determine previous version for {}", resolvedFixedVersion);
+            return Optional.empty();
+        }
+        log.info("MavenSourceDiff: comparing {}:{} {} → {}", groupId, artifactId, prevVersion, resolvedFixedVersion);
+        return diffArtifact(cveId, groupId, artifactId, prevVersion, resolvedFixedVersion);
     }
 
     private Optional<PatchResult> diffArtifact(String cveId, String groupId, String artifactId,
@@ -342,12 +385,19 @@ public class MavenSourceDiffStrategy implements LocateStrategy {
      * Determine the previous release version from Maven metadata.
      * Falls back to decrementing the patch number.
      */
-    private String inferPrevVersion(String groupId, String artifactId, String fixedVersion) {
+    private String inferPrevVersion(String fixedVersion, List<String> versions) {
+        int idx = versions.indexOf(fixedVersion);
+        if (idx > 0) return versions.get(idx - 1);
+        return decrementVersion(fixedVersion);
+    }
+
+    private List<String> loadPublishedVersions(String groupId, String artifactId) {
+        if (artifactId == null || artifactId.isEmpty()) return Collections.emptyList();
         if ((groupId == null || groupId.isEmpty()) && artifactId != null && !artifactId.isEmpty()) {
             groupId = inferGroupId(artifactId);
         }
         if (groupId == null || groupId.isEmpty()) {
-            return decrementVersion(fixedVersion);
+            return Collections.emptyList();
         }
         try {
             String groupPath = groupId.replace('.', '/');
@@ -355,15 +405,12 @@ public class MavenSourceDiffStrategy implements LocateStrategy {
             String xml = webClient.execute(client -> client.get().uri(metaUrl)
                     .retrieve().bodyToMono(String.class));
             if (xml != null) {
-                List<String> versions = parseVersionsFromMetadata(xml);
-                int idx = versions.indexOf(fixedVersion);
-                if (idx > 0) return versions.get(idx - 1);
+                return parseVersionsFromMetadata(xml);
             }
         } catch (Exception e) {
             log.debug("MavenSourceDiff: metadata lookup failed: {}", e.getMessage());
         }
-        // Fallback: decrement patch version
-        return decrementVersion(fixedVersion);
+        return Collections.emptyList();
     }
 
     /**
@@ -376,7 +423,8 @@ public class MavenSourceDiffStrategy implements LocateStrategy {
         String trimmed = affectedTo.trim();
         // "< X" means X is already the fixed version
         if (trimmed.startsWith("< ")) {
-            return trimmed.substring(2).trim();
+            return MavenVersionUtils.resolveVersion(trimmed.substring(2).trim(),
+                    loadPublishedVersions(groupId, artifactId));
         }
         // "<= X" means the fix is the next version after X
         String lastAffected;
@@ -393,26 +441,11 @@ public class MavenSourceDiffStrategy implements LocateStrategy {
 
     /** Returns the version immediately after {@code lastAffected} in Maven Central metadata. */
     public String inferNextVersion(String groupId, String artifactId, String lastAffected) {
-        if ((groupId == null || groupId.isEmpty()) && artifactId != null && !artifactId.isEmpty()) {
-            groupId = inferGroupId(artifactId);
-        }
-        if (groupId == null || groupId.isEmpty()) {
-            return null;
-        }
-        try {
-            String groupPath = groupId.replace('.', '/');
-            String metaUrl = CENTRAL + "/" + groupPath + "/" + artifactId + "/maven-metadata.xml";
-            String xml = webClient.execute(client -> client.get().uri(metaUrl)
-                    .retrieve().bodyToMono(String.class));
-            if (xml != null) {
-                List<String> versions = parseVersionsFromMetadata(xml);
-                int idx = versions.indexOf(lastAffected);
-                if (idx >= 0 && idx + 1 < versions.size()) {
-                    return versions.get(idx + 1);
-                }
-            }
-        } catch (Exception e) {
-            log.debug("MavenSourceDiff: next-version lookup failed: {}", e.getMessage());
+        List<String> versions = loadPublishedVersions(groupId, artifactId);
+        String resolvedAffected = MavenVersionUtils.resolveVersion(lastAffected, versions);
+        int idx = versions.indexOf(resolvedAffected);
+        if (idx >= 0 && idx + 1 < versions.size()) {
+            return versions.get(idx + 1);
         }
         return null;
     }
@@ -445,13 +478,17 @@ public class MavenSourceDiffStrategy implements LocateStrategy {
             if (!docs.isArray() || docs.isEmpty()) {
                 return null;
             }
+            Set<String> groups = new LinkedHashSet<>();
             for (JsonNode doc : docs) {
                 String candidateArtifact = doc.path("a").asText("");
                 if (artifactId.equals(candidateArtifact)) {
-                    return doc.path("g").asText("");
+                    String candidateGroup = doc.path("g").asText("");
+                    if (!candidateGroup.isEmpty()) groups.add(candidateGroup);
                 }
             }
-            return docs.path(0).path("g").asText("");
+            if (groups.size() == 1) return groups.iterator().next();
+            log.debug("MavenSourceDiff: artifact {} has no unique Maven group: {}", artifactId, groups);
+            return null;
         } catch (Exception e) {
             log.debug("MavenSourceDiff: groupId lookup failed for {}: {}", artifactId, e.getMessage());
             return null;
@@ -460,14 +497,16 @@ public class MavenSourceDiffStrategy implements LocateStrategy {
 
     private String decrementVersion(String version) {
         try {
-            String[] parts = version.split("\\.");
+            String suffix = version.endsWith(".Final") ? ".Final" : "";
+            String numericVersion = version.substring(0, version.length() - suffix.length());
+            String[] parts = numericVersion.split("\\.");
             int last = Integer.parseInt(parts[parts.length - 1]);
             if (last <= 0) {
                 // 3.5.3.0 → drop last segment → 3.5.3; but need at least major.minor
                 if (parts.length > 2) {
                     String[] shorter = new String[parts.length - 1];
                     System.arraycopy(parts, 0, shorter, 0, shorter.length);
-                    return String.join(".", shorter);
+                    return String.join(".", shorter) + suffix;
                 }
                 return null;
             }
@@ -475,10 +514,10 @@ public class MavenSourceDiffStrategy implements LocateStrategy {
                 // 3.5.3.1 → 3.5.3 (drop the patch qualifier rather than producing 3.5.3.0)
                 String[] shorter = new String[parts.length - 1];
                 System.arraycopy(parts, 0, shorter, 0, shorter.length);
-                return String.join(".", shorter);
+                return String.join(".", shorter) + suffix;
             }
             parts[parts.length - 1] = String.valueOf(last - 1);
-            return String.join(".", parts);
+            return String.join(".", parts) + suffix;
         } catch (Exception e) {
             return null;
         }

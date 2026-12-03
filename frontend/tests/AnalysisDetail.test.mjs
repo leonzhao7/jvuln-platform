@@ -20,6 +20,14 @@ const taskDetail = status => ({
   stages: [{ stageNum: 4, status, errorMsg: status === 'FAILED' ? 'Agent cancelled by user' : null }],
 })
 
+test('uses the task description for Stage 1 after report generation', t => {
+  const f = fixture(t)
+  f.state.detail.value = { task: { status: 'COMPLETED', description: '报告中的漏洞描述' }, stages: [] }
+  f.state.stageData.value[1] = { description: 'Stage 1 原始描述' }
+
+  assert.equal(f.state.stage1Description.value, '报告中的漏洞描述')
+})
+
 test('shows a legacy Tavily failure from Stage 1 log entries and clears it for a new run', t => {
   const f = fixture(t)
   f.state.stageData.value[1] = { pocExpFindings: [] }

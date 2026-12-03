@@ -1,15 +1,22 @@
 package com.jvuln.collector.source;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jvuln.llm.util.HttpUtil;
 import com.jvuln.store.model.SourceData;
 import com.jvuln.store.model.SourceResult;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.reactive.function.client.ClientResponse;
+import reactor.core.publisher.Mono;
 
 import java.util.Collections;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class IntelSourceParsingTest {
 
@@ -69,6 +76,29 @@ class IntelSourceParsingTest {
 
         assertEquals(SourceResult.Status.NOT_FOUND, result.getStatus());
         assertEquals("{}", result.getRawPayload());
+    }
+
+    @Test
+    void osvCollectFollowsTheCveAliasAndPreservesMavenEvidence() throws Exception {
+        String cveId = "CVE-2019-20444";
+        String aliasPayload = "{\"id\":\"GHSA-cqqj-4p63-rrmm\",\"aliases\":[\"" + cveId + "\"],"
+                + "\"affected\":[{\"package\":{\"ecosystem\":\"Maven\",\"name\":\"io.netty:netty-codec-http\"},"
+                + "\"ranges\":[{\"events\":[{\"introduced\":\"0\"},{\"fixed\":\"4.1.44\"}]}]}]}";
+        HttpUtil http = mock(HttpUtil.class);
+        HttpUtil.Client transport = HttpUtil.fixed(1000, 1000, 1000, 0).client(builder -> builder
+                .exchangeFunction(request -> Mono.just(ClientResponse.create(HttpStatus.OK).body(
+                        request.url().getPath().endsWith(cveId)
+                                ? "{\"id\":\"" + cveId + "\",\"aliases\":[\"GHSA-cqqj-4p63-rrmm\"]}"
+                                : aliasPayload).build())));
+        when(http.client(any())).thenReturn(transport);
+
+        IntelSource.IntelFragment result = new OsvSource(http).collect(cveId);
+
+        assertEquals(SourceResult.Status.SUCCESS, result.getStatus());
+        assertEquals("io.netty", result.getArtifactGroupId());
+        assertEquals("netty-codec-http", result.getArtifactId());
+        assertEquals("4.1.44", result.getFixedVersion());
+        assertEquals(aliasPayload, result.getRawPayload());
     }
 
     @Test
