@@ -86,6 +86,8 @@ Recognized security advisories are recorded as search results but are not downlo
 
 If MinerU rejects a page, fails, or is not configured, the platform downloads the full page directly. It saves the complete HTML/text source and readable text with code formatting preserved. Downloads are limited to 8 MiB per page; oversized responses fail instead of being truncated. Stage 1 embeds a bounded preview, and Stage 4 uses `contentPath` to read the complete text. The Markdown header identifies the saved source file. If both retrieval methods fail, their errors are recorded together.
 
+Public GitHub repositories can be accessed without a token; set `GITHUB_TOKEN` to increase the API rate limit. When starting with `./start.sh`, the script prefers a plain-text token in `.gittoken` beside the script and passes it to the backend as `GITHUB_TOKEN`. A token with read-only access to public repositories is sufficient. If the file is absent, the existing `GITHUB_TOKEN` is used; an empty file or a read failure stops startup. `.gittoken` is ignored by Git, and the script does not print the token.
+
 ### HTTP timeouts and retries
 
 In **Settings**, use the **Proxy** panel to set the proxy type, host, and port. **HTTP Connection** and **LLM Connection** each have their own switch for using that proxy, connect and read timeouts, and retry limit. Saved values apply to new requests without restarting. The default is 3 retries (4 attempts); set it to 0 to disable retries. Transient connection errors, timeouts, and HTTP 408, 429, and 5xx responses are retried with backoff. Task creation and other writes that could be duplicated are sent once. LLM streams are not replayed once they have delivered data.

@@ -90,7 +90,7 @@ Tavily 搜索遇到超时、网络异常或 HTTP 408/429/5xx 时，按「HTTP �
 
 在设置页的「PoC/EXP 服务凭据」中保存 Tavily API Key 和 MinerU API Token，即可启用搜索和网页提取，保存后用于后续请求，无需重启。页面配置优先于环境变量 `TAVILY_API_KEY` 和 `MINERU_API_TOKEN`；输入留空会保留当前凭据，勾选清除后移除页面配置并回退到环境变量（如有）。接口只返回配置状态和来源，不返回凭据原文。
 
-GitHub 公开项目无需令牌即可下载；可设置 `GITHUB_TOKEN` 提高 API 限额。单个项目归档默认上限为 128 MiB，可通过 `POC_EXP_GITHUB_MAX_ARCHIVE_BYTES` 调整。未配置 Tavily 时会跳过搜索；未配置 MinerU 时仍会直接下载非 GitHub 网页的全文。
+GitHub 公开项目无需令牌即可下载；可设置 `GITHUB_TOKEN` 提高 API 限额。使用根目录的 `./start.sh` 启动时，脚本优先读取同目录 `.gittoken` 中的纯文本令牌（公开仓库只读令牌即可），并通过 `GITHUB_TOKEN` 环境变量传给后端；文件不存在时沿用已有的 `GITHUB_TOKEN`，文件为空或读取失败时终止启动。`.gittoken` 已加入 Git 忽略列表，脚本不会输出令牌内容。单个项目归档默认上限为 128 MiB，可通过 `POC_EXP_GITHUB_MAX_ARCHIVE_BYTES` 调整。未配置 Tavily 时会跳过搜索；未配置 MinerU 时仍会直接下载非 GitHub 网页的全文。
 
 ### HTTP 超时和重试
 

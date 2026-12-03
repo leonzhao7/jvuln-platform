@@ -101,6 +101,23 @@ check_running() {
 check_running "$BACKEND_PID_FILE"  "Backend"  || exit 1
 check_running "$FRONTEND_PID_FILE" "Frontend" || exit 1
 
+# ── GitHub API 令牌 ──────────────────────────────────────────────────────────
+BACKEND_GITHUB_TOKEN="${GITHUB_TOKEN:-}"
+GITHUB_TOKEN_FILE="$SCRIPT_DIR/.gittoken"
+if [ -f "$GITHUB_TOKEN_FILE" ]; then
+    if ! BACKEND_GITHUB_TOKEN=$(tr -d '[:space:]' < "$GITHUB_TOKEN_FILE"); then
+        error "Cannot read .gittoken"
+        exit 1
+    fi
+    if [ -z "$BACKEND_GITHUB_TOKEN" ]; then
+        error ".gittoken is empty. Add a GitHub token or remove the file."
+        exit 1
+    fi
+    info "GitHub API authentication enabled (.gittoken)"
+elif [ -n "$BACKEND_GITHUB_TOKEN" ]; then
+    info "GitHub API authentication enabled (GITHUB_TOKEN)"
+fi
+
 # ── 构建后端 ──────────────────────────────────────────────────────────────────
 if [ "$BUILD" = true ] || [ ! -f "$JAR" ]; then
     if [ ! -f "$JAR" ]; then
@@ -140,7 +157,7 @@ fi
 # ── 启动后端 ──────────────────────────────────────────────────────────────────
 info "Starting backend..."
 cd "$BACKEND_DIR" || exit 1
-setsid java -jar "$JAR" \
+GITHUB_TOKEN="$BACKEND_GITHUB_TOKEN" setsid java -jar "$JAR" \
     --spring.profiles.active=default \
     > "$LOG_DIR/backend.log" 2>&1 &
 BACKEND_PID=$!

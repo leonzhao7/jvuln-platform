@@ -28,6 +28,7 @@ logs/
 # Environment
 .env
 *.env
+/.gittoken
 
 # OS
 .DS_Store
