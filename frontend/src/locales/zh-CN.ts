@@ -1,6 +1,6 @@
 const zhCN = {
   app: {
-    tagline: 'Java 漏洞分析平台',
+    tagline: '开源组件漏洞分析平台',
     dashboard: '任务面板',
     settings: '系统设置',
     newAnalysis: '新建分析',

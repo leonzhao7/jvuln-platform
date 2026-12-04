@@ -1,6 +1,6 @@
 const enUS = {
   app: {
-    tagline: 'Java Vulnerability Platform',
+    tagline: 'Open Source Component Vulnerability Platform',
     dashboard: 'Dashboard',
     settings: 'Settings',
     newAnalysis: 'New Analysis',
