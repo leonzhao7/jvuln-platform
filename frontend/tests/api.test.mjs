@@ -32,6 +32,6 @@ test('rerun sends application/json with a stage parameter with and without a hin
     assert.equal(request.url, '/analysis/CVE-2021-25641/rerun')
     assert.equal(request.params.fromStage, 3)
     assert.equal(request.headers.get('Content-Type'), 'application/json')
-    assert.deepEqual(JSON.parse(request.data), hint ? { hint } : {})
+    assert.deepEqual(JSON.parse(request.data), hint ? { fromStage: 3, hint } : { fromStage: 3 })
   }
 })

@@ -113,18 +113,28 @@ public class AnalysisController {
 
     @PostMapping("/{cveId}/rerun")
     public ResponseEntity<?> rerun(@PathVariable String cveId,
-                                   @RequestParam(defaultValue = "1") int fromStage,
-                                   @RequestBody(required = false) Map<String, String> body) {
+                                   @RequestParam(name = "fromStage", required = false) Integer fromStage,
+                                   @RequestBody(required = false) Map<String, Object> body) {
         CveTask task = taskRepo.findByCveId(cveId).orElse(null);
         if (task == null) return ResponseEntity.notFound().build();
         if (task.getStatus() == CveTask.TaskStatus.RUNNING && pipelineEngine.isRunning(cveId)) {
             return ApiResponseFactory.conflict("Analysis already running for " + cveId);
         }
 
-        String hint = body == null ? null : body.get("hint");
+        int requestedStage = fromStage == null ? PipelineConstants.FIRST_STAGE : fromStage;
+        Object bodyStage = body == null ? null : body.get("fromStage");
+        if (bodyStage != null) {
+            try {
+                requestedStage = Integer.parseInt(bodyStage.toString());
+            } catch (NumberFormatException e) {
+                return ApiResponseFactory.badRequest("fromStage must be an integer");
+            }
+        }
+        String hint = body == null || body.get("hint") == null
+                ? null : body.get("hint").toString();
         task.setStatus(CveTask.TaskStatus.PENDING);
         taskRepo.save(task);
-        if (!pipelineEngine.execute(cveId, fromStage, hint)) {
+        if (!pipelineEngine.execute(cveId, requestedStage, hint)) {
             task.setStatus(CveTask.TaskStatus.RUNNING);
             taskRepo.save(task);
             return ApiResponseFactory.conflict("Analysis already running for " + cveId);
@@ -132,7 +142,7 @@ public class AnalysisController {
 
         Map<String, Object> resp = new java.util.LinkedHashMap<>();
         resp.put("cveId", cveId);
-        resp.put("fromStage", fromStage);
+        resp.put("fromStage", requestedStage);
         return ResponseEntity.accepted().body(resp);
     }
 

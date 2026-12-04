@@ -87,7 +87,10 @@ export const api = {
   deleteTask: (cveId: string) => http.delete(`/analysis/${cveId}`),
 
   rerunTask: (cveId: string, fromStage?: number, hint?: string) =>
-    http.post(`/analysis/${cveId}/rerun`, hint ? { hint } : {}, { params: { fromStage } }).then(r => r.data),
+    http.post(`/analysis/${cveId}/rerun`, {
+      ...(fromStage === undefined ? {} : { fromStage }),
+      ...(hint ? { hint } : {}),
+    }, { params: { fromStage } }).then(r => r.data),
 
   cancelTask: (cveId: string) =>
     http.post(`/analysis/${cveId}/cancel`).then(r => r.data),
