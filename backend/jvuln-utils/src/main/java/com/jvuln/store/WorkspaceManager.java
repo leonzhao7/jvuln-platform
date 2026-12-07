@@ -14,11 +14,8 @@ import com.jvuln.pipeline.model.StageProgress;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.FileVisitResult;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.nio.file.SimpleFileVisitor;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -97,24 +94,7 @@ public class WorkspaceManager {
         if (!Files.exists(cvePath)) {
             return;
         }
-        Files.walkFileTree(cvePath, new SimpleFileVisitor<Path>() {
-            @Override
-            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs)
-                    throws IOException {
-                Files.delete(file);
-                return FileVisitResult.CONTINUE;
-            }
-
-            @Override
-            public FileVisitResult postVisitDirectory(Path dir, IOException error)
-                    throws IOException {
-                if (error != null) {
-                    throw error;
-                }
-                Files.delete(dir);
-                return FileVisitResult.CONTINUE;
-            }
-        });
+        com.jvuln.util.FileTrees.delete(cvePath);
     }
 
     public Path getStageFile(String cveId, int stageNum) {
@@ -207,5 +187,15 @@ public class WorkspaceManager {
 
     public ObjectMapper getObjectMapper() {
         return objectMapper;
+    }
+
+    public boolean releasePatchSourcesAfterVerifiedReproduction(String cveId, Object output) {
+        try {
+            return com.jvuln.util.SourceSnapshots.releaseAfterVerifiedReproduction(getCvePath(cveId), output);
+        } catch (IOException | RuntimeException error) {
+            // Preserve a verified reproduction and keep sources for a later cleanup attempt.
+            log.warn("Verified reproduction source cleanup failed for {}: {}", cveId, error.getMessage());
+            return false;
+        }
     }
 }

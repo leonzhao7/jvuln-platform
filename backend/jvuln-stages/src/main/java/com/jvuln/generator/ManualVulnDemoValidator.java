@@ -65,8 +65,8 @@ public class ManualVulnDemoValidator {
         Path poc = cvePath.resolve("poc");
 
         ctx.reportProgress("Manual upload: clearing existing vuln-demo and poc");
-        deleteRecursively(vulnDemo);
-        deleteRecursively(poc);
+        com.jvuln.util.FileTrees.delete(vulnDemo);
+        com.jvuln.util.FileTrees.delete(poc);
         Files.createDirectories(cvePath);
 
         ctx.reportProgress("Manual upload: extracting zip");
@@ -114,6 +114,7 @@ public class ManualVulnDemoValidator {
             if (intelligence == null || patch == null || analysis == null) {
                 return VerificationReview.fallback(agentCtx.lastValidation);
             }
+            intelligence = com.jvuln.util.SourceSnapshots.alignIntelligence(intelligence, patch);
             String artifact = dataExtractor.extractArtifact(intelligence);
             String triggerChain = dataExtractor.extractTriggerChain(analysis);
             String rootCause = dataExtractor.extractRootCause(analysis);
@@ -151,8 +152,13 @@ public class ManualVulnDemoValidator {
         try (ZipInputStream zis = new ZipInputStream(new java.io.ByteArrayInputStream(zipData))) {
             ZipEntry entry;
             while ((entry = zis.getNextEntry()) != null) {
-                Path target = normalizedRoot.resolve(entry.getName()).normalize();
-                if (!target.startsWith(normalizedRoot)) {
+                String name = entry.getName().replace('\\', '/');
+                if (!name.startsWith("vuln-demo/") && !name.startsWith("poc/") && !name.startsWith("report/")) {
+                    throw new IOException("Uploaded files must be under vuln-demo/, poc/, or report/: " + name);
+                }
+                Path target = normalizedRoot.resolve(name).normalize();
+                Path uploadScope = normalizedRoot.resolve(name.substring(0, name.indexOf('/')));
+                if (!target.startsWith(uploadScope)) {
                     throw new IOException("Zip entry escapes target directory: " + entry.getName());
                 }
                 if (entry.isDirectory()) {
@@ -177,7 +183,7 @@ public class ManualVulnDemoValidator {
                 @Override
                 public FileVisitResult preVisitDirectory(Path d, BasicFileAttributes attrs) throws IOException {
                     if (!d.equals(dir) && d.getFileName().toString().startsWith(".")) {
-                        deleteRecursively(d);
+                        com.jvuln.util.FileTrees.delete(d);
                         return FileVisitResult.SKIP_SUBTREE;
                     }
                     return FileVisitResult.CONTINUE;
@@ -194,22 +200,4 @@ public class ManualVulnDemoValidator {
         }
     }
 
-    private void deleteRecursively(Path root) throws IOException {
-        if (!Files.exists(root)) {
-            return;
-        }
-        Files.walkFileTree(root, new SimpleFileVisitor<Path>() {
-            @Override
-            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
-                Files.delete(file);
-                return FileVisitResult.CONTINUE;
-            }
-
-            @Override
-            public FileVisitResult postVisitDirectory(Path dir, IOException error) throws IOException {
-                Files.delete(dir);
-                return FileVisitResult.CONTINUE;
-            }
-        });
-    }
 }

@@ -19,6 +19,16 @@ PoC/EXP inspection has no fixed number of turns. New successfully inspected cont
 ## Trigger Chain (how the vulnerability is triggered)
 {{trigger_chain}}
 
+## Retained before/after source snapshots
+{{source_snapshots}}
+
+## Version-specific static call graphs
+{{call_graphs}}
+
+Use read_file to inspect the retained source paths when needed. These sources remain available until Stage 4
+execution and independent CVE-specific review succeed. Static declared targets and unresolved calls are evidence
+for investigation, not proof of runtime reachability. Validate the vulnerable version, never the fixed snapshot.
+
 ## Root Cause Analysis
 {{root_cause}}
 

@@ -41,6 +41,12 @@ class PipelineReasoningRecoveryTest {
         ObjectMapper mapper = new ObjectMapper();
         WorkspaceManager workspace = new WorkspaceManager(directory.toString(), mapper);
         workspace.initCveWorkspace(CVE);
+        Path sources = workspace.getCvePath(CVE).resolve("patches/source");
+        Files.write(sources.resolve("before/C.java"), "class C {}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        Files.write(sources.resolve("after/C.java"), "class C {}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        Files.write(com.jvuln.util.SourceSnapshots.manifest(workspace.getCvePath(CVE)),
+                "{\"state\":\"retained\",\"before\":{\"path\":\"patches/source/before\",\"javaFileCount\":1},\"after\":{\"path\":\"patches/source/after\",\"javaFileCount\":1}}"
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
         workspace.writeStageData(CVE, 1, Collections.singletonMap("cveId", CVE));
         workspace.writeStageData(CVE, 2, Collections.singletonMap("analyzedFiles", Collections.emptyList()));
         workspace.writeRelevantDiff(CVE, "cached relevant patch evidence");

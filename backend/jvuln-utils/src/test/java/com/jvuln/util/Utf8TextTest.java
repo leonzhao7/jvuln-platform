@@ -7,6 +7,18 @@ import java.util.Collections;
 import static org.junit.jupiter.api.Assertions.*;
 
 class Utf8TextTest {
+    @Test void chunksPreserveEveryByteAndPreferLineBoundaries() {
+        String text = "line one 漏洞🧪\n" + String.join("", Collections.nCopies(100, "long line 🧠")) + "\nEND";
+        java.util.List<String> chunks = Utf8Text.chunks(text, 64);
+        assertEquals(text, String.join("", chunks));
+        assertTrue(chunks.get(0).endsWith("\n"));
+        for (String chunk : chunks) {
+            assertTrue(Utf8Text.bytes(chunk) <= 64);
+            assertFalse(Character.isHighSurrogate(chunk.charAt(chunk.length() - 1)));
+            assertFalse(Character.isLowSurrogate(chunk.charAt(0)));
+        }
+    }
+
     @Test
     void byteBudgetsPreserveUnicodeAndBothEndsOfLongContext() {
         String text = "BEGIN-漏洞🧪-" + String.join("", Collections.nCopies(1000, "上下文🧠")) + "-漏洞🧪-END";

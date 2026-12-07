@@ -11,6 +11,25 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 class MavenVersionUtilsTest {
+    @Test void picksThePublishedMaintenancePredecessorForGroovy248() {
+        assertEquals("2.4.7", MavenVersionUtils.previousReleaseInBranch("2.4.8",
+                Arrays.asList("2.4.3", "2.5.0", "2.4.8", "2.4.7", "2.4.8-RC1", "2.3.9")));
+    }
+
+    @Test void neverUsesAnotherMaintenanceBranchOrInventsAPredecessor() {
+        assertNull(MavenVersionUtils.previousReleaseInBranch("2.4.8", Arrays.asList("2.3.9", "2.5.0")));
+        assertNull(MavenVersionUtils.previousReleaseInBranch("2.4.8", Collections.emptyList()));
+        assertEquals("4.1.43.Final", MavenVersionUtils.previousReleaseInBranch("4.1.44.Final",
+                Arrays.asList("4.1.43.Final", "4.1.44.CR1", "4.0.99.Final")));
+    }
+
+    @Test void ordersPublishedReleasesAndHonorsTheActualAffectedBound() {
+        java.util.List<String> published = Arrays.asList("1.11", "1.9", "1.10", "2.0", "1.12-RC1");
+        assertEquals("1.11", MavenVersionUtils.previousRelease("2.0", published, "<= 1.11"));
+        assertEquals("1.10", MavenVersionUtils.previousRelease("2.0", published, "< 1.11"));
+        assertEquals("1.11", MavenVersionUtils.previousRelease("2.0", published, "1.11"));
+        assertNull(MavenVersionUtils.previousRelease("1.9", published, "1.9"));
+    }
     @Test
     void resolvesMissingFinalSuffixFromPublishedVersions() {
         assertEquals("4.1.44.Final", MavenVersionUtils.resolveVersion(" 4.1.44 ",

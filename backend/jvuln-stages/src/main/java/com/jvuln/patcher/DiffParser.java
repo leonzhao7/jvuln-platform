@@ -4,6 +4,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashSet;
+import com.jvuln.patcher.analyzer.JavaFileChange;
+import org.eclipse.jgit.patch.Patch;
+import org.eclipse.jgit.patch.FileHeader;
+import org.eclipse.jgit.patch.HunkHeader;
 
 public class DiffParser {
 
@@ -44,6 +51,42 @@ public class DiffParser {
             diffs.add(new PatchInfo.FileDiff(filePath, changeType, section, added, removed, methods));
         }
         return diffs;
+    }
+
+    /** Diff line coordinates are only used to locate AST nodes, never to invent call edges. */
+    public static List<JavaFileChange> javaChanges(String rawDiff) throws java.io.IOException {
+        Patch patch = new Patch();
+        patch.parse(new ByteArrayInputStream(rawDiff.getBytes(StandardCharsets.UTF_8)));
+        List<JavaFileChange> changes = new ArrayList<>();
+        for (FileHeader file : patch.getFiles()) {
+            String oldPath = file.getOldPath(), newPath = file.getNewPath();
+            String path = "/dev/null".equals(newPath) ? oldPath : newPath;
+            if (!path.endsWith(".java")) continue;
+            String section = new String(file.getBuffer(), file.getStartOffset(), file.getEndOffset() - file.getStartOffset(), StandardCharsets.UTF_8);
+            String type = "/dev/null".equals(oldPath) ? "added" : "/dev/null".equals(newPath) ? "deleted" : "modified";
+            StringBuilder removed = new StringBuilder(), added = new StringBuilder();
+            JavaFileChange change = new JavaFileChange(path, type, section, "", "", new LinkedHashSet<>());
+            change.beforePath = oldPath;
+            change.afterPath = newPath;
+            for (HunkHeader hunk : file.getHunks()) {
+                int before = hunk.getOldImage().getStartLine(), after = hunk.getNewStartLine();
+                String text = new String(hunk.getBuffer(), hunk.getStartOffset(), hunk.getEndOffset() - hunk.getStartOffset(), StandardCharsets.UTF_8);
+                for (String line : text.split("\n")) {
+                    if (line.startsWith("@@") || line.isEmpty() || line.startsWith("\\")) continue;
+                    char prefix = line.charAt(0);
+                    if (prefix == '-') { change.beforeLines.add(before++); removed.append(line.substring(1)).append('\n'); }
+                    else if (prefix == '+') { change.afterLines.add(after++); added.append(line.substring(1)).append('\n'); }
+                    else if (prefix == ' ') { before++; after++; }
+                }
+            }
+            JavaFileChange populated = new JavaFileChange(path, type, section, removed.toString(), added.toString(), change.methodNames);
+            populated.beforePath = oldPath;
+            populated.afterPath = newPath;
+            populated.beforeLines.addAll(change.beforeLines);
+            populated.afterLines.addAll(change.afterLines);
+            changes.add(populated);
+        }
+        return changes;
     }
 
     private static String detectChangeType(String section) {

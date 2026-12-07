@@ -29,14 +29,7 @@
         <!-- JavaParser for code analysis -->
         <dependency>
             <groupId>com.github.javaparser</groupId>
-            <artifactId>javaparser-core</artifactId>
-        </dependency>
-
-        <!-- JGit for patch handling -->
-        <dependency>
-            <groupId>org.eclipse.jgit</groupId>
-            <artifactId>org.eclipse.jgit</artifactId>
-            <version>7.2.0.202503040940-r</version>
+            <artifactId>javaparser-symbol-solver-core</artifactId>
         </dependency>
 
         <!-- Jsoup for HTML parsing -->

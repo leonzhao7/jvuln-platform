@@ -319,12 +319,20 @@ public class PipelineEngine {
 
     private boolean runStages(String cveId, int fromStage, CveTask task,
                               PipelineContext ctx) {
+        int effectiveFromStage = fromStage;
         for (Stage stage : stages) {
             if (ctx.isCancelled()) {
                 return handleCancellation(cveId, task);
             }
-            boolean shouldSkip = stage.number() < fromStage
+            boolean shouldSkip = stage.number() < effectiveFromStage
                     && workspaceManager.isStageComplete(cveId, stage.number());
+            if (shouldSkip && stage.number() == 2 && fromStage < 5) {
+                try {
+                    shouldSkip = com.jvuln.util.SourceSnapshots.retained(ctx.getWorkspacePath());
+                } catch (IOException | RuntimeException error) {
+                    shouldSkip = false;
+                }
+            }
             if (shouldSkip) {
                 log.info("Stage {} skipped (checkpoint exists), loading cached data",
                         stage.number());
@@ -350,6 +358,7 @@ public class PipelineEngine {
             }
 
             ctx.setCurrentStage(stage.number());
+            if (stage.number() == 2) effectiveFromStage = Math.min(effectiveFromStage, 2);
             sendEvent(cveId, new StageProgress(
                     "stage_start", stage.number(), stage.name()));
 
@@ -485,6 +494,9 @@ public class PipelineEngine {
                 result = manualVulnDemoValidator.validateUploadedZip(ctx, cvePath, zipData);
                 if (result.output != null) {
                     workspaceManager.writeStageData(cveId, 4, result.output);
+                    if (result.success && !ctx.isCancelled()) {
+                        workspaceManager.releasePatchSourcesAfterVerifiedReproduction(cveId, result.output);
+                    }
                 }
 
                 stage4.setStatus(result.success

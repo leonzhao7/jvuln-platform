@@ -187,10 +187,11 @@ class StageDataExtractor {
                 String fileName = fileNode.path("fileName").asText("");
                 if (!fileName.endsWith(".java")) continue;
 
-                String className = deriveClassName(fileName);
                 JsonNode methodNodes = fileNode.path("methods");
                 if (methodNodes.isArray()) {
                     for (JsonNode m : methodNodes) {
+                        String className = m.path("className").asText("");
+                        if (className.isEmpty()) className = deriveClassName(fileName);
                         String methodName = m.path("methodName").asText("");
                         if (!methodName.isEmpty() && className != null) {
                             methods.add(className + "." + methodName);

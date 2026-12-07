@@ -1,6 +1,8 @@
 package com.jvuln.util;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 
 /** Byte budgets for model prompts, preserving Unicode code points. */
 public final class Utf8Text {
@@ -62,6 +64,30 @@ public final class Utf8Text {
 
     public static String flat(String value) {
         return ValueUtils.text(value).replaceAll("[\\r\\n]+", " ");
+    }
+
+    /** Lossless chunks for batched evidence; prefer line boundaries and never split a code point. */
+    public static List<String> chunks(String value, int budget) {
+        if (budget < 4) throw new IllegalArgumentException("Chunk budget must accommodate any Unicode code point");
+        String text = ValueUtils.text(value);
+        List<String> chunks = new ArrayList<>();
+        int start = 0;
+        while (start < text.length()) {
+            int end = start, size = 0, lineEnd = start;
+            while (end < text.length()) {
+                int point = text.codePointAt(end);
+                int next = pointBytes(point);
+                if (size + next > budget) break;
+                size += next;
+                end += Character.charCount(point);
+                if (point == '\n') lineEnd = end;
+            }
+            if (end < text.length() && lineEnd > start) end = lineEnd;
+            chunks.add(text.substring(start, end));
+            start = end;
+        }
+        if (chunks.isEmpty()) chunks.add("");
+        return chunks;
     }
 
     private static int pointBytes(int point) {

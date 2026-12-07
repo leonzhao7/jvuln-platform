@@ -86,7 +86,8 @@ class PipelineConversationContextTest {
         assertEquals(Collections.nCopies(5, B), llmCves);
         llmCves.clear();
         assertTrue(engine.execute(A, 4));
-        assertEquals(Collections.nCopies(2, A), llmCves);
+        // The synthetic cached Stage 2 has no retained sources, so resume must rebuild Stages 2-4.
+        assertEquals(Collections.nCopies(4, A), llmCves);
         assertEquals(CveTask.TaskStatus.COMPLETED, taskData.get(A).getStatus());
         assertFalse(engine.isRunning(A));
         assertNull(LlmConversationContext.getCveId());

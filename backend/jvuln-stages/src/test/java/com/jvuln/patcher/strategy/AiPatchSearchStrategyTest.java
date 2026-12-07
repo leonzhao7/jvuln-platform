@@ -73,7 +73,7 @@ class AiPatchSearchStrategyTest {
         stubSelection(selection);
         PatchResult versionPatch = new PatchResult("maven-central/io.netty/netty-codec-http/4.1.44.Final",
                 "4.1.44.Final", "Version diff", DIFF);
-        when(mavenStrategy.locateByArtifact(CVE_ID, "io.netty", "netty-codec-http", "4.1.44.Final"))
+        when(mavenStrategy.locateByArtifact(CVE_ID, "io.netty", "netty-codec-http", "< 4.1.44", "4.1.44.Final"))
                 .thenReturn(Optional.of(versionPatch));
 
         AiPatchOutcome outcome = locate();
@@ -81,7 +81,7 @@ class AiPatchSearchStrategyTest {
         assertSame(versionPatch, outcome.getPatchResult());
         assertEquals("4.1.44.Final", outcome.getEnrichment().getFixedVersion());
         assertTrue(fetchedDiffs.isEmpty(), "Rejected candidates must not have their diffs fetched");
-        verify(mavenStrategy).locateByArtifact(CVE_ID, "io.netty", "netty-codec-http", "4.1.44.Final");
+        verify(mavenStrategy).locateByArtifact(CVE_ID, "io.netty", "netty-codec-http", "< 4.1.44", "4.1.44.Final");
     }
 
     @Test
@@ -109,7 +109,7 @@ class AiPatchSearchStrategyTest {
         assertNull(outcome.getPatchResult());
         assertEquals("4.1.44.Final", outcome.getEnrichment().getFixedVersion());
         assertTrue(fetchedDiffs.isEmpty());
-        verify(mavenStrategy).locateByArtifact(CVE_ID, "io.netty", "netty-codec-http", "4.1.44.Final");
+        verify(mavenStrategy).locateByArtifact(CVE_ID, "io.netty", "netty-codec-http", "< 4.1.44", "4.1.44.Final");
     }
 
     @Test
@@ -119,7 +119,7 @@ class AiPatchSearchStrategyTest {
         when(llmClient.chat(any())).thenReturn(response(correctedHints.toString()));
         PatchResult versionPatch = new PatchResult("maven-central/io.netty/netty-codec-http/4.1.44.Final",
                 "4.1.44.Final", "Version diff", DIFF);
-        when(mavenStrategy.locateByArtifact(CVE_ID, "io.netty", "netty-codec-http", "4.1.44"))
+        when(mavenStrategy.locateByArtifact(CVE_ID, "io.netty", "netty-codec-http", "< 4.1.44", "4.1.44"))
                 .thenReturn(Optional.of(versionPatch));
 
         AiPatchOutcome outcome = strategy.locateWithAiHints(CVE_ID, "https://github.com/netty/netty",
@@ -127,7 +127,7 @@ class AiPatchSearchStrategyTest {
                 .orElseThrow(() -> new AssertionError("No AI outcome"));
 
         assertSame(versionPatch, outcome.getPatchResult());
-        verify(mavenStrategy).locateByArtifact(CVE_ID, "io.netty", "netty-codec-http", "4.1.44");
+        verify(mavenStrategy).locateByArtifact(CVE_ID, "io.netty", "netty-codec-http", "< 4.1.44", "4.1.44");
     }
 
     @Test

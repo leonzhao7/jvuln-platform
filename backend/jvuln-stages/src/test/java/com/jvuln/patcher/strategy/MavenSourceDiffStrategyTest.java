@@ -69,6 +69,14 @@ class MavenSourceDiffStrategyTest {
         assertTrue(requests.stream().noneMatch(request -> request.contains(".Final/")));
     }
 
+    @Test void resolvesTheAffectedComponentsRepositoryFromItsOwnPom() throws Exception {
+        sources.put(ARTIFACT_PATH + "4.1.44.Final/netty-codec-http-4.1.44.Final.pom",
+                ("<project><url>https://github.com/advisories/GHSA-example</url><scm>"
+                + "<connection>scm:git:https://github.com/netty/netty.git</connection></scm></project>").getBytes(StandardCharsets.UTF_8));
+        assertEquals("https://github.com/netty/netty", strategy.resolveSourceRepository("io.netty", "netty-codec-http", "4.1.44"));
+        assertTrue(requests.stream().noneMatch(request -> request.contains("-sources.jar")));
+    }
+
     @Test
     void missingCoordinatesResolveOsvAliasBeforeArtifactNameSearch() throws Exception {
         PatchResult patch = strategy.locateByArtifact(CVE_ID, "", "netty", "4.1.44")
@@ -114,11 +122,20 @@ class MavenSourceDiffStrategyTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"", ".Final"})
-    void metadataFailureRetainsPreviousVersionFallback(String suffix) throws Exception {
+    void metadataFailureDoesNotGuessAnOldComparisonVersion(String suffix) throws Exception {
         publishVersions("4.1.43" + suffix, "4.1.44" + suffix);
         metadataStatus = HttpStatus.SERVICE_UNAVAILABLE;
 
-        assertPatch(locate("4.1.44" + suffix), "4.1.43" + suffix, "4.1.44" + suffix);
+        assertTrue(!strategy.locateByArtifact(CVE_ID, "io.netty", "netty-codec-http", "4.1.40", "4.1.44" + suffix).isPresent());
+        assertTrue(requests.stream().noneMatch(request -> request.contains("-sources.jar")));
+    }
+
+    @Test void anEarlyAffectedHintCannotWidenTheReleaseComparison() throws Exception {
+        publishVersions("2.4.3", "2.4.7", "2.4.8", "2.5.0");
+        PatchResult patch = strategy.locateByArtifact("CVE-2016-6814", "io.netty", "netty-codec-http", "2.4.3", "2.4.8")
+                .orElseThrow(() -> new AssertionError("No adjacent release comparison found"));
+        assertPatch(patch, "2.4.7", "2.4.8");
+        assertTrue(requests.stream().noneMatch(request -> request.contains("/2.4.3/")));
     }
 
     @Test
@@ -135,8 +152,10 @@ class MavenSourceDiffStrategyTest {
     }
 
     private void assertPatch(PatchResult patch, String previousVersion, String fixedVersion) {
-        assertEquals(fixedVersion, patch.getCommitHash());
-        assertEquals("maven-central/io.netty/netty-codec-http/" + fixedVersion, patch.getCommitUrl());
+        assertNull(patch.getCommitHash());
+        assertNull(patch.getCommitUrl());
+        assertEquals(previousVersion, patch.getSources().before.version);
+        assertEquals(fixedVersion, patch.getSources().after.version);
         assertTrue(patch.getCommitMessage().contains(previousVersion));
         assertTrue(patch.getRawDiff().contains("diff --git a/" + JAVA_PATH + " b/" + JAVA_PATH));
         assertTrue(patch.getRawDiff().contains("@@"));

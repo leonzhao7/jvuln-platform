@@ -51,9 +51,10 @@ public class ReasoningStage implements Stage {
         String userTemplate = promptRegistry.getPrompt("current/reasoning-user");
 
         Object stage1Data = ctx.getCompletedStages().get(1).getData();
+        StageResult stage2 = ctx.getCompletedStages().get(2);
+        stage1Data = com.jvuln.util.SourceSnapshots.alignIntelligence(stage1Data, stage2 == null ? null : stage2.getData());
         String intelligence = trimIntelligence(stage1Data);
         String referenceAnalysis = extractReferenceAnalysis(stage1Data);
-        StageResult stage2  = ctx.getCompletedStages().get(2);
         String codeAnalysis = trimCodeAnalysis(stage2 != null ? stage2.getData() : null);
         String vulnerabilityFacts = extractVulnerabilityFacts(stage2 != null ? stage2.getData() : null);
         List<LlmRequest.ContentBlock> images = collectEvidenceImages(ctx, stage1Data);
@@ -204,7 +205,7 @@ public class ReasoningStage implements Stage {
         return analysis.isMissingNode() ? "{}" : mapper.writeValueAsString(analysis);
     }
 
-    /** Keep reconciled facts + method analysis + CWE matches, drop verbose call-chain details. */
+    /** Preserve both version-specific graphs, their resolution gaps and source provenance. */
     private String trimCodeAnalysis(Object data) throws Exception {
         if (data == null) return "{}";
         JsonNode root = mapper.valueToTree(data);
@@ -214,6 +215,8 @@ public class ReasoningStage implements Stage {
             out.set("vulnerabilityFacts", facts);
         }
         out.set("analyzedFiles", root.path("analyzedFiles"));
+        copyField(root, out, "callGraphs");
+        copyField(root, out, "sourceSnapshots");
         return mapper.writeValueAsString(out);
     }
 

@@ -6,25 +6,20 @@ import com.jvuln.llm.util.HttpUtil;
 import com.jvuln.util.MavenVersionUtils;
 import com.jvuln.util.OsvAdvisoryClient;
 import com.jvuln.util.RequestLogContext;
+import com.jvuln.util.SourceArchivePair;
+import com.jvuln.util.SourceArchives;
+import com.jvuln.util.SourceRepositoryUrls;
 import com.jvuln.store.model.CveIntelligence.MavenCoordinate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
-import java.util.stream.Stream;
 
 import org.springframework.web.util.UriComponentsBuilder;
 
@@ -93,6 +88,11 @@ public class MavenSourceDiffStrategy implements LocateStrategy {
      */
     public Optional<PatchResult> locateByArtifact(String cveId, String groupId, String artifactId,
                                                     String fixedVersion) throws Exception {
+        return locateByArtifact(cveId, groupId, artifactId, null, fixedVersion);
+    }
+
+    public Optional<PatchResult> locateByArtifact(String cveId, String groupId, String artifactId,
+                                                String affectedTo, String fixedVersion) throws Exception {
         if (fixedVersion == null || fixedVersion.trim().isEmpty()) {
             log.info("MavenSourceDiff: no fixedVersion, skipping");
             return Optional.empty();
@@ -127,7 +127,7 @@ public class MavenSourceDiffStrategy implements LocateStrategy {
             if (parts.length != 2) continue;
             String g = parts[0], a = parts[1];
             try {
-                Optional<PatchResult> result = locatePublishedArtifact(cveId, g, a, fixedVersion);
+                Optional<PatchResult> result = locatePublishedArtifact(cveId, g, a, affectedTo, fixedVersion);
                 if (result.isPresent()) return result;
             } catch (Exception e) {
                 log.warn("MavenSourceDiff: artifact {} failed: {}", candidate, e.getMessage());
@@ -138,7 +138,7 @@ public class MavenSourceDiffStrategy implements LocateStrategy {
             if (coordinate.isPresent() && (!groupId.equals(coordinate.get().getGroupId())
                     || !artifactId.equals(coordinate.get().getArtifactId()))) {
                 MavenCoordinate resolved = coordinate.get();
-                return locatePublishedArtifact(cveId, resolved.getGroupId(), resolved.getArtifactId(), fixedVersion);
+                return locatePublishedArtifact(cveId, resolved.getGroupId(), resolved.getArtifactId(), affectedTo, fixedVersion);
             }
         }
         return Optional.empty();
@@ -157,14 +157,17 @@ public class MavenSourceDiffStrategy implements LocateStrategy {
     }
 
     private Optional<PatchResult> locatePublishedArtifact(String cveId, String groupId, String artifactId,
-                                                        String fixedVersion) throws Exception {
+                                                        String affectedTo, String fixedVersion) throws Exception {
         List<String> versions = loadPublishedVersions(groupId, artifactId);
         String resolvedFixedVersion = MavenVersionUtils.resolveVersion(fixedVersion, versions);
         if (!fixedVersion.equals(resolvedFixedVersion)) {
             log.info("MavenSourceDiff: resolved version {} to published version {} for {}:{}",
                     fixedVersion, resolvedFixedVersion, groupId, artifactId);
         }
-        String prevVersion = inferPrevVersion(resolvedFixedVersion, versions);
+        String prevVersion = MavenVersionUtils.previousReleaseInBranch(resolvedFixedVersion, versions);
+        if (prevVersion != null && MavenVersionUtils.compare(prevVersion, resolvedFixedVersion) >= 0) {
+            prevVersion = null;
+        }
         if (prevVersion == null) {
             log.warn("MavenSourceDiff: cannot determine previous version for {}", resolvedFixedVersion);
             return Optional.empty();
@@ -190,8 +193,8 @@ public class MavenSourceDiffStrategy implements LocateStrategy {
             Files.createDirectories(prevDir);
             Files.createDirectories(fixedDir);
 
-            extractSources(prevUrl,  prevDir);
-            extractSources(fixedUrl, fixedDir);
+            byte[] beforeArchive = extractSources(prevUrl, prevDir);
+            byte[] afterArchive = extractSources(fixedUrl, fixedDir);
 
             String diff = generateUnifiedDiff(prevDir, fixedDir, groupId, artifactId, prevVersion, fixedVersion);
             if (diff == null || !diff.contains("diff --git")) {
@@ -199,12 +202,15 @@ public class MavenSourceDiffStrategy implements LocateStrategy {
                 return Optional.empty();
             }
 
-            String fakeCommitUrl = "maven-central/" + groupId + "/" + artifactId + "/" + fixedVersion;
             String locateNote = "对比 " + prevVersion + " 和 " + fixedVersion + " 的代码差异";
             log.info("MavenSourceDiff: generated diff for {}:{}, size={}c", groupId, artifactId, diff.length());
-            return Optional.of(new PatchResult(fakeCommitUrl, fixedVersion, locateNote, diff));
+            PatchResult result = new PatchResult(null, null, locateNote, diff);
+            result.setSources(new SourceArchivePair("maven-versions", groupId, artifactId,
+                    new SourceArchivePair.Archive(prevVersion, prevVersion, prevUrl, beforeArchive, false),
+                    new SourceArchivePair.Archive(fixedVersion, fixedVersion, fixedUrl, afterArchive, false)));
+            return Optional.of(result);
         } finally {
-            deleteDir(tmpDir.toFile());
+            com.jvuln.util.FileTrees.delete(tmpDir);
         }
     }
 
@@ -224,171 +230,33 @@ public class MavenSourceDiffStrategy implements LocateStrategy {
         }
     }
 
-    private void extractSources(String jarUrl, Path destDir) throws Exception {
-        File tmp = File.createTempFile("jvuln-src-", ".jar");
-        try {
-            // Download JAR
-            try (OutputStream os = new FileOutputStream(tmp)) {
-                byte[] bytes = webClient.execute(client -> client.get().uri(jarUrl)
-                        .retrieve().bodyToMono(byte[].class));
-                if (bytes != null) os.write(bytes);
-            }
-            // Extract only .java files
-            try (ZipFile zip = new ZipFile(tmp)) {
-                Enumeration<? extends ZipEntry> entries = zip.entries();
-                while (entries.hasMoreElements()) {
-                    ZipEntry entry = entries.nextElement();
-                    if (!entry.getName().endsWith(".java")) continue;
-                    Path dest = destDir.resolve(entry.getName()).normalize();
-                    if (!dest.startsWith(destDir)) continue; // zip slip guard
-                    Files.createDirectories(dest.getParent());
-                    try (InputStream in = zip.getInputStream(entry);
-                         OutputStream out = Files.newOutputStream(dest)) {
-                        byte[] buf = new byte[8192];
-                        int n;
-                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-                    }
-                }
-            }
-        } finally {
-            tmp.delete();
-        }
+    private byte[] extractSources(String jarUrl, Path destDir) throws Exception {
+        byte[] bytes = webClient.execute(client -> client.get().uri(jarUrl)
+                .retrieve().bodyToMono(byte[].class));
+        SourceArchives.extract(bytes, destDir, false);
+        return bytes;
     }
 
-    /**
-     * Run `diff -rU3` on the two directories, convert to git-style unified diff.
-     */
+    public String diffSources(Path before, Path after, String beforeRevision, String afterRevision) throws Exception {
+        return generateUnifiedDiff(before, after, "source", "snapshot", beforeRevision, afterRevision);
+    }
+
+    public List<String> publishedVersions(String groupId, String artifactId) {
+        return loadPublishedVersions(groupId, artifactId);
+    }
+
+    public String resolveSourceRepository(String groupId, String artifactId, String fixedVersion) throws Exception {
+        if (groupId == null || artifactId == null || fixedVersion == null) return "";
+        String version = MavenVersionUtils.resolveVersion(fixedVersion, loadPublishedVersions(groupId, artifactId));
+        String pomUrl = sourcesUrl(groupId, artifactId, version).replace("-sources.jar", ".pom");
+        String pom = webClient.execute(client -> client.get().uri(pomUrl).retrieve().bodyToMono(String.class));
+        return pom == null ? "" : SourceRepositoryUrls.fromPom(pom);
+    }
+
     private String generateUnifiedDiff(Path prevDir, Path fixedDir,
-                                        String groupId, String artifactId,
-                                        String prevVersion, String fixedVersion) throws Exception {
-        ProcessBuilder pb = new ProcessBuilder(
-                "diff", "-rU3", "--strip-trailing-cr",
-                "--exclude=*.class", "--exclude=*.properties",
-                prevDir.toString(), fixedDir.toString());
-        pb.redirectErrorStream(true);
-        Process proc = pb.start();
-        byte[] output = readAllBytes(proc.getInputStream());
-        proc.waitFor();
-        String raw = new String(output, java.nio.charset.StandardCharsets.UTF_8);
-
-        // Convert to git-style unified diff (diff --git a/... b/...)
-        return convertToGitDiff(raw, prevDir, fixedDir, prevVersion, fixedVersion);
-    }
-
-    private String convertToGitDiff(String diff, Path prevDir, Path fixedDir,
-                                     String prevVersion, String fixedVersion) {
-        if (diff.trim().isEmpty()) return diff;
-        Set<String> emittedPaths = new LinkedHashSet<>();
-        // Split on each per-file block header ("diff -rU3 fileA fileB")
-        // Note: diff.split("(?m)(?=^diff )") needs the (?m) flag inside the regex
-        String[] sections = diff.split("(?m)(?=^diff )");
-        Pattern fileHeader = Pattern.compile(
-                "^---\\s+(\\S+).*\\n\\+\\+\\+\\s+(\\S+)", Pattern.MULTILINE);
-        StringBuilder result = new StringBuilder();
-        for (String section : sections) {
-            if (section.trim().isEmpty()) continue;
-            Matcher m = fileHeader.matcher(section);
-            if (!m.find()) continue;
-            // Strip absolute temp-dir prefixes; timestamps are already excluded by \\S+
-            String prevPath = m.group(1).replace(prevDir.toString(), "").replaceAll("^/", "");
-            String fixedPath = m.group(2).replace(fixedDir.toString(), "").replaceAll("^/", "");
-            if (!prevPath.endsWith(".java") && !fixedPath.endsWith(".java")) continue;
-            emittedPaths.add(!fixedPath.isEmpty() ? fixedPath : prevPath);
-            result.append("diff --git a/").append(prevPath).append(" b/").append(fixedPath).append("\n");
-            result.append("--- a/").append(prevPath).append("\n");
-            result.append("+++ b/").append(fixedPath).append("\n");
-            // Append hunks only (everything after the --- / +++ header block)
-            String body = section.substring(m.end()).trim();
-            if (!body.isEmpty()) result.append(body).append("\n");
-        }
-        appendOnlyInEntries(result, diff, prevDir, fixedDir, emittedPaths);
-        return result.toString();
-    }
-
-    private void appendOnlyInEntries(StringBuilder result, String rawDiff, Path prevDir, Path fixedDir,
-                                     Set<String> emittedPaths) {
-        Pattern onlyIn = Pattern.compile("(?m)^Only in (.*?):\\s*(.+)$");
-        Matcher matcher = onlyIn.matcher(rawDiff);
-        while (matcher.find()) {
-            Path baseDir = Paths.get(matcher.group(1).trim());
-            String childName = matcher.group(2).trim();
-            Path candidate = baseDir.resolve(childName).normalize();
-            if (candidate.startsWith(fixedDir)) {
-                appendSyntheticEntries(result, candidate, fixedDir, "added", emittedPaths);
-            } else if (candidate.startsWith(prevDir)) {
-                appendSyntheticEntries(result, candidate, prevDir, "deleted", emittedPaths);
-            }
-        }
-    }
-
-    private void appendSyntheticEntries(StringBuilder result, Path candidate, Path rootDir, String changeType,
-                                        Set<String> emittedPaths) {
-        if (!Files.exists(candidate)) {
-            return;
-        }
-        try {
-            if (Files.isDirectory(candidate)) {
-                try (Stream<Path> walk = Files.walk(candidate)) {
-                    walk.filter(Files::isRegularFile)
-                            .filter(path -> path.getFileName().toString().endsWith(".java"))
-                            .sorted()
-                            .forEach(path -> appendSyntheticFileDiff(result, path, rootDir, changeType, emittedPaths));
-                }
-                return;
-            }
-            if (candidate.getFileName().toString().endsWith(".java")) {
-                appendSyntheticFileDiff(result, candidate, rootDir, changeType, emittedPaths);
-            }
-        } catch (Exception e) {
-            log.debug("MavenSourceDiff: failed to append synthetic {} entry {}: {}",
-                    changeType, candidate, e.getMessage());
-        }
-    }
-
-    private void appendSyntheticFileDiff(StringBuilder result, Path file, Path rootDir, String changeType,
-                                         Set<String> emittedPaths) {
-        try {
-            String relativePath = normalizeRelativePath(rootDir.relativize(file));
-            if (!emittedPaths.add(relativePath)) {
-                return;
-            }
-            List<String> lines = Files.readAllLines(file);
-            result.append("diff --git a/").append(relativePath).append(" b/").append(relativePath).append("\n");
-            if ("added".equals(changeType)) {
-                result.append("new file mode 100644\n");
-                result.append("--- /dev/null\n");
-                result.append("+++ b/").append(relativePath).append("\n");
-                result.append("@@ -0,0 +1,").append(lines.size()).append(" @@\n");
-                for (String line : lines) {
-                    result.append("+").append(line).append("\n");
-                }
-            } else {
-                result.append("deleted file mode 100644\n");
-                result.append("--- a/").append(relativePath).append("\n");
-                result.append("+++ /dev/null\n");
-                result.append("@@ -1,").append(lines.size()).append(" +0,0 @@\n");
-                for (String line : lines) {
-                    result.append("-").append(line).append("\n");
-                }
-            }
-        } catch (Exception e) {
-            log.debug("MavenSourceDiff: failed to synthesize {} diff for {}: {}",
-                    changeType, file, e.getMessage());
-        }
-    }
-
-    private String normalizeRelativePath(Path path) {
-        return path.toString().replace(File.separatorChar, '/');
-    }
-
-    /**
-     * Determine the previous release version from Maven metadata.
-     * Falls back to decrementing the patch number.
-     */
-    private String inferPrevVersion(String fixedVersion, List<String> versions) {
-        int idx = versions.indexOf(fixedVersion);
-        if (idx > 0) return versions.get(idx - 1);
-        return decrementVersion(fixedVersion);
+                                       String groupId, String artifactId,
+                                       String prevVersion, String fixedVersion) throws Exception {
+        return com.jvuln.util.JavaSourceDiff.between(prevDir, fixedDir);
     }
 
     private List<String> loadPublishedVersions(String groupId, String artifactId) {
@@ -495,46 +363,4 @@ public class MavenSourceDiffStrategy implements LocateStrategy {
         }
     }
 
-    private String decrementVersion(String version) {
-        try {
-            String suffix = version.endsWith(".Final") ? ".Final" : "";
-            String numericVersion = version.substring(0, version.length() - suffix.length());
-            String[] parts = numericVersion.split("\\.");
-            int last = Integer.parseInt(parts[parts.length - 1]);
-            if (last <= 0) {
-                // 3.5.3.0 → drop last segment → 3.5.3; but need at least major.minor
-                if (parts.length > 2) {
-                    String[] shorter = new String[parts.length - 1];
-                    System.arraycopy(parts, 0, shorter, 0, shorter.length);
-                    return String.join(".", shorter) + suffix;
-                }
-                return null;
-            }
-            if (last == 1 && parts.length > 3) {
-                // 3.5.3.1 → 3.5.3 (drop the patch qualifier rather than producing 3.5.3.0)
-                String[] shorter = new String[parts.length - 1];
-                System.arraycopy(parts, 0, shorter, 0, shorter.length);
-                return String.join(".", shorter) + suffix;
-            }
-            parts[parts.length - 1] = String.valueOf(last - 1);
-            return String.join(".", parts) + suffix;
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    private byte[] readAllBytes(InputStream in) throws Exception {
-        java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
-        byte[] tmp = new byte[8192];
-        int n;
-        while ((n = in.read(tmp)) > 0) buf.write(tmp, 0, n);
-        return buf.toByteArray();
-    }
-
-    private void deleteDir(File dir) {
-        if (dir == null || !dir.exists()) return;
-        File[] files = dir.listFiles();
-        if (files != null) for (File f : files) { if (f.isDirectory()) deleteDir(f); else f.delete(); }
-        dir.delete();
-    }
 }

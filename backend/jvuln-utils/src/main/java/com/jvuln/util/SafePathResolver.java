@@ -10,6 +10,26 @@ public final class SafePathResolver {
     private SafePathResolver() {
     }
 
+    /** Creates each directory only after its parent has been verified inside an existing root. */
+    public static Path createDirectoriesUnder(Path root, String relativePath) throws IOException {
+        Path base = root.toRealPath();
+        Path relative = Paths.get(relativePath).normalize();
+        if (relative.isAbsolute() || !base.resolve(relative).normalize().startsWith(base)) {
+            throw new SecurityException("Workspace directory escapes its root");
+        }
+        Path current = base;
+        for (Path segment : relative) {
+            Path next = current.resolve(segment);
+            if (!java.nio.file.Files.exists(next, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                java.nio.file.Files.createDirectory(next);
+            }
+            current = next.toRealPath();
+            if (!current.startsWith(base)) throw new SecurityException("Workspace directory resolves outside its root");
+            if (!java.nio.file.Files.isDirectory(current)) throw new IOException("Workspace path is not a directory");
+        }
+        return current;
+    }
+
     public static Path resolveExistingUnder(Path root, String relativePath) throws IOException {
         if (root == null || relativePath == null || relativePath.trim().isEmpty()) {
             throw new IllegalArgumentException("A root and relative path are required");

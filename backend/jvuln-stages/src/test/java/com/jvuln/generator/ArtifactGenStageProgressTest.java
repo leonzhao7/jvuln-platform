@@ -62,6 +62,7 @@ class ArtifactGenStageProgressTest {
         StageResult result = stage().execute(ctx);
 
         assertTrue(result.isSuccess(), result.getErrorMessage());
+        assertFalse(Files.exists(ctx.getWorkspacePath().resolve("patches/source")), "Verified Stage 4 must release both source snapshots");
         assertTrue(Files.exists(ctx.getWorkspacePath().resolve("poc/exploit.sh")));
         assertTrue(responses.isEmpty());
         verify(validation, times(2)).validateArtifacts(any(), eq("full"));
@@ -128,6 +129,7 @@ class ArtifactGenStageProgressTest {
 
         assertFalse(result.isSuccess());
         assertTrue(result.getErrorMessage().contains("no structured execution evidence"));
+        assertTrue(Files.isRegularFile(ctx.getWorkspacePath().resolve("patches/source/before/C.java")), "Failed reproduction must retain sources");
         assertTrue(responses.isEmpty());
         verify(validation, times(6)).validateArtifacts(any(), eq("full"));
         JsonNode output = mapper.readTree(ctx.getWorkspacePath().resolve("stages/4_artifacts.json").toFile());
@@ -185,6 +187,11 @@ class ArtifactGenStageProgressTest {
     private PipelineContext pipelineContext() throws Exception {
         WorkspaceManager workspace = new WorkspaceManager(workspaceRoot.toString(), mapper);
         workspace.initCveWorkspace(CVE);
+        Path cve = workspace.getCvePath(CVE);
+        Files.write(cve.resolve("patches/source/before/C.java"), "class C {}".getBytes(StandardCharsets.UTF_8));
+        Files.write(cve.resolve("patches/source/after/C.java"), "class C {}".getBytes(StandardCharsets.UTF_8));
+        Files.write(com.jvuln.util.SourceSnapshots.manifest(cve),
+                "{\"state\":\"retained\",\"before\":{\"path\":\"patches/source/before\",\"javaFileCount\":1},\"after\":{\"path\":\"patches/source/after\",\"javaFileCount\":1}}".getBytes(StandardCharsets.UTF_8));
         PipelineContext ctx = new PipelineContext(CVE, workspace.getCvePath(CVE), llm, workspace);
         for (int number = 1; number <= 3; number++) {
             ctx.getCompletedStages().put(number,
@@ -215,7 +222,11 @@ class ArtifactGenStageProgressTest {
         ReviewEngine reviewer = mock(ReviewEngine.class);
         when(reviewer.reviewGeneratedArtifacts(any(), any(), nullable(JsonNode.class),
                 anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
-                .thenAnswer(call -> reviewResults.isEmpty() ? acceptedReview() : reviewResults.remove());
+                .thenAnswer(call -> {
+                    assertTrue(Files.isRegularFile(workspaceRoot.resolve(CVE + "/patches/source/before/C.java")));
+                    assertTrue(Files.isRegularFile(workspaceRoot.resolve(CVE + "/patches/source/after/C.java")));
+                    return reviewResults.isEmpty() ? acceptedReview() : reviewResults.remove();
+                });
         when(reviewer.mergeSummaryWithReview(any(), any())).thenAnswer(call -> call.getArgument(0));
         when(reviewer.buildFinishAcceptedMessage(any())).thenReturn("Finish accepted");
         when(reviewer.buildReviewerFeedback(any(), anyInt())).thenReturn("Fix the missing CVE evidence and retry.");

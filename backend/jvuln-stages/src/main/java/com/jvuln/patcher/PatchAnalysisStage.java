@@ -2,13 +2,11 @@ package com.jvuln.patcher;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.github.javaparser.JavaParser;
-import com.github.javaparser.ParseResult;
-import com.github.javaparser.ast.CompilationUnit;
-import com.github.javaparser.ast.body.MethodDeclaration;
-import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.jvuln.llm.LlmConversationContext;
 import com.jvuln.patcher.analyzer.*;
+import com.jvuln.patcher.source.PatchSourceResolver;
+import com.jvuln.store.model.SourceSnapshotPair;
+import com.jvuln.util.SourceRepositoryUrls;
 import com.jvuln.patcher.strategy.AiPatchSearchStrategy;
 import com.jvuln.patcher.strategy.AiPatchSearchStrategy.AiEnrichment;
 import com.jvuln.patcher.strategy.AiPatchSearchStrategy.AiPatchOutcome;
@@ -50,14 +48,10 @@ public class PatchAnalysisStage implements Stage {
     private final AnalysisRelevanceFilter analysisRelevanceFilter;
     private final AnalysisLayerClassifier analysisLayerClassifier;
     private final VulnerabilityFactResolver factResolver;
+    private final PatchSourceResolver sourceResolver;
+    private final SourceCodeAnalyzer sourceAnalyzer;
 
     private final ObjectMapper mapper = new ObjectMapper();
-
-    // Regex patterns for code analysis
-    private static final Pattern HUNK_HEADER = Pattern.compile(
-            "^@@[^@]+@@\\s*(.+)?$", Pattern.MULTILINE);
-    private static final Pattern METHOD_SIG = Pattern.compile(
-            "(?:public|protected|private|static|\\s)+(?:[\\w<>\\[\\]]+\\s+)+(\\w+)\\s*\\(");
 
     public PatchAnalysisStage(List<LocateStrategy> strategies,
                               MavenSourceDiffStrategy mavenStrategy,
@@ -65,7 +59,8 @@ public class PatchAnalysisStage implements Stage {
                               DiffRelevanceFilter relevanceFilter,
                               AnalysisRelevanceFilter analysisRelevanceFilter,
                               AnalysisLayerClassifier analysisLayerClassifier,
-                              VulnerabilityFactResolver factResolver) {
+                              VulnerabilityFactResolver factResolver,
+                              PatchSourceResolver sourceResolver, SourceCodeAnalyzer sourceAnalyzer) {
         this.aiStrategy = aiStrategy;
         this.mavenStrategy = mavenStrategy;
         this.strategies = new ArrayList<>(strategies);
@@ -74,6 +69,8 @@ public class PatchAnalysisStage implements Stage {
         this.analysisRelevanceFilter = analysisRelevanceFilter;
         this.analysisLayerClassifier = analysisLayerClassifier;
         this.factResolver = factResolver;
+        this.sourceResolver = sourceResolver;
+        this.sourceAnalyzer = sourceAnalyzer;
     }
 
     @Override
@@ -89,6 +86,10 @@ public class PatchAnalysisStage implements Stage {
     @Override
     public StageResult execute(PipelineContext ctx) throws Exception {
         String cveId = ctx.getCveId();
+        Files.deleteIfExists(ctx.getWorkspaceManager().getStageFile(cveId, 2));
+        Files.deleteIfExists(ctx.getWorkspacePath().resolve("patches/relevant.diff"));
+        ctx.getCompletedStages().remove(2);
+        LlmConversationContext.setRelevantDiff(null);
         ctx.reportProgress("Starting patch locating and analysis for " + cveId);
 
         // ========== PART 1: PATCH LOCATING ==========
@@ -119,14 +120,20 @@ public class PatchAnalysisStage implements Stage {
                 sourceRepo, groupId, artifactId, fixedVersion, knownCommits.size());
 
         // Try to locate patch
-        LocateStrategy.PatchResult patchResult = locatePatch(ctx, cveId, effectiveSourceRepo,
+        PatchLocation location = locatePatch(ctx, cveId, effectiveSourceRepo,
                 effectiveGroupId, effectiveArtifactId, effectiveAffectedTo, effectiveFixed,
                 description, knownCommits, articleUrls, referenceAnalysis);
 
-        if (patchResult == null) {
-            return StageResult.failure(2, name(),
-                    "No fix commit found with any strategy");
+        PatchSourceResolver.Resolution sources;
+        try {
+            sources = sourceResolver.acquire(ctx, location.patch, stage1Data, location.hints);
+        } catch (Exception error) {
+            com.jvuln.util.ValueUtils.rethrowIfInterrupted(error, "Source acquisition cancelled");
+            return StageResult.failure(2, name(), com.jvuln.util.ValueUtils.errorMessage(error, 6000));
         }
+        LocateStrategy.PatchResult patchResult = sources.patch;
+        stage1Data = com.jvuln.util.SourceSnapshots.alignIntelligence(stage1Data,
+                Collections.singletonMap("sourceSnapshots", sources.snapshots.metadata(ctx.getWorkspacePath())));
 
         String rawDiff = patchResult.getRawDiff();
         String strategyName = patchResult.getStrategyName();
@@ -134,7 +141,7 @@ public class PatchAnalysisStage implements Stage {
 
         // ========== PART 2: CODE ANALYSIS ==========
         CodeAnalysisOutput analysisOutput = analyzeCode(ctx, cveId, rawDiff,
-                stage1Data, patchResult);
+                stage1Data, patchResult, sources.snapshots);
         if (analysisOutput.results.isEmpty()) {
             ctx.reportProgress("No relevant patch files found; stopping patch analysis");
             String reason = analysisOutput.traditionalFileCount == 0
@@ -147,6 +154,8 @@ public class PatchAnalysisStage implements Stage {
         // ========== BUILD COMBINED RESULT ==========
         Map<String, Object> combinedResult = buildCombinedResult(
                 cveId, stage1Data, referenceAnalysis, patchResult, analysisOutput, strategyName);
+        combinedResult.put("sourceSnapshots", sources.snapshots.metadata(ctx.getWorkspacePath()));
+        combinedResult.put("callGraphs", analysisOutput.graphs.relatedGraphs(analysisOutput.results));
 
         // Save results
         ctx.getWorkspaceManager().writeStageData(cveId, 2, combinedResult);
@@ -166,12 +175,27 @@ public class PatchAnalysisStage implements Stage {
 
     // ========== PATCH LOCATING METHODS ==========
 
-    private LocateStrategy.PatchResult locatePatch(PipelineContext ctx, String cveId,
+    private PatchLocation locatePatch(PipelineContext ctx, String cveId,
                                                     String sourceRepo, String groupId, String artifactId,
                                                     String affectedTo, String fixedVersion,
                                                     String description, List<String> knownCommits,
                                                     List<String> articleUrls,
                                                     String referenceAnalysis) throws Exception {
+        String repository = SourceRepositoryUrls.repository(sourceRepo);
+        sourceRepo = repository.isEmpty() ? null : repository;
+        if (sourceRepo == null && groupId != null && artifactId != null && fixedVersion != null) {
+            try {
+                ctx.reportProgress("Resolving affected component repository from Maven SCM metadata");
+                repository = SourceRepositoryUrls.repository(mavenStrategy.resolveSourceRepository(groupId, artifactId, fixedVersion));
+                if (!repository.isEmpty()) {
+                    sourceRepo = repository;
+                    ctx.reportProgress("Resolved source repository: " + sourceRepo);
+                }
+            } catch (Exception error) {
+                com.jvuln.util.ValueUtils.rethrowIfInterrupted(error, "Repository resolution cancelled");
+                log.warn("Component SCM lookup failed: {}", error.getMessage());
+            }
+        }
         // Phase 1: try commit-based strategies
         for (LocateStrategy strategy : strategies) {
             if (strategy instanceof MavenSourceDiffStrategy) continue;
@@ -182,7 +206,7 @@ public class PatchAnalysisStage implements Stage {
                 if (result.isPresent()) {
                     LocateStrategy.PatchResult pr = result.get();
                     pr.setStrategyName(strategy.name());
-                    return pr;
+                    return new PatchLocation(pr, null);
                 }
             } catch (Exception e) {
                 log.warn("Strategy {} failed: {}", strategy.name(), e.getMessage());
@@ -203,11 +227,11 @@ public class PatchAnalysisStage implements Stage {
             ctx.reportProgress("Trying strategy: maven-source-diff");
             try {
                 Optional<LocateStrategy.PatchResult> result =
-                        mavenStrategy.locateByArtifact(cveId, groupId, artifactId, effectiveFixed);
+                        mavenStrategy.locateByArtifact(cveId, groupId, artifactId, affectedTo, effectiveFixed);
                 if (result.isPresent()) {
                     LocateStrategy.PatchResult pr = result.get();
                     pr.setStrategyName("maven-source-diff");
-                    return pr;
+                    return new PatchLocation(pr, null);
                 }
             } catch (Exception e) {
                 log.warn("MavenSourceDiff failed: {}", e.getMessage());
@@ -225,26 +249,34 @@ public class PatchAnalysisStage implements Stage {
                 if (outcome.getPatchResult() != null) {
                     LocateStrategy.PatchResult pr = outcome.getPatchResult();
                     pr.setStrategyName("ai-patch-search");
-                    return pr;
+                    return new PatchLocation(pr, outcome.getEnrichment());
                 }
+                return new PatchLocation(null, outcome.getEnrichment());
             }
         } catch (Exception e) {
             log.warn("AiPatchSearch failed: {}", e.getMessage());
         }
 
-        return null;
+        return new PatchLocation(null, null);
+    }
+
+    private static final class PatchLocation {
+        final LocateStrategy.PatchResult patch;
+        final AiEnrichment hints;
+        PatchLocation(LocateStrategy.PatchResult patch, AiEnrichment hints) { this.patch = patch; this.hints = hints; }
     }
 
     // ========== CODE ANALYSIS METHODS ==========
 
     private CodeAnalysisOutput analyzeCode(PipelineContext ctx, String cveId, String rawDiff,
-                                           Object stage1Data, LocateStrategy.PatchResult patchResult)
+                                           Object stage1Data, LocateStrategy.PatchResult patchResult, SourceSnapshotPair snapshots)
             throws Exception {
-        List<JavaFileChange> fileChanges = parseJavaChanges(rawDiff);
+        List<JavaFileChange> fileChanges = DiffParser.javaChanges(rawDiff);
+        fileChanges.removeIf(change -> !com.jvuln.util.JavaSourceFiles.isProductionPath(change.filePath));
 
         if (fileChanges.isEmpty()) {
             log.warn("No Java file changes found in diff, returning empty analysis");
-            return new CodeAnalysisOutput(Collections.emptyList(), 0, 0, Collections.emptyList(), null);
+            return new CodeAnalysisOutput(Collections.emptyList(), 0, 0, Collections.emptyList(), null, null);
         }
 
         // Pre-filter to avoid obvious noise
@@ -261,12 +293,8 @@ public class PatchAnalysisStage implements Stage {
 
         ctx.reportProgress("Analyzing " + candidates.size() + " Java file(s)");
 
-        // Traditional analysis
-        List<CodeAnalysisResult> traditionalResults = new ArrayList<>();
-        for (JavaFileChange change : candidates) {
-            CodeAnalysisResult result = analyzeChange(change);
-            traditionalResults.add(result);
-        }
+        SourceCodeAnalyzer.Analysis graphs = sourceAnalyzer.analyze(ctx, snapshots, candidates);
+        List<CodeAnalysisResult> traditionalResults = graphs.results;
 
         // AI filtering and classification
         String referenceAnalysis = extractReferenceAnalysis(stage1Data);
@@ -278,7 +306,7 @@ public class PatchAnalysisStage implements Stage {
         String relevantDiff = buildRelevantDiff(filterResult.filtered, candidates);
 
         return new CodeAnalysisOutput(results, traditionalResults.size(), results.size(),
-                filterResult.decisions, relevantDiff);
+                filterResult.decisions, relevantDiff, graphs);
     }
 
     /** Concatenate the full diff of files judged relevant, in filtered order. */
@@ -335,15 +363,17 @@ public class PatchAnalysisStage implements Stage {
         final int filteredFileCount;
         final List<AnalysisRelevanceFilter.FileDecision> fileDecisions;
         final String relevantDiff;
+        final SourceCodeAnalyzer.Analysis graphs;
 
         CodeAnalysisOutput(List<CodeAnalysisResult> results, int traditional, int filtered,
                            List<AnalysisRelevanceFilter.FileDecision> fileDecisions,
-                           String relevantDiff) {
+                           String relevantDiff, SourceCodeAnalyzer.Analysis graphs) {
             this.results = results;
             this.traditionalFileCount = traditional;
             this.filteredFileCount = filtered;
             this.fileDecisions = fileDecisions;
             this.relevantDiff = relevantDiff;
+            this.graphs = graphs;
         }
     }
 
@@ -399,227 +429,6 @@ public class PatchAnalysisStage implements Stage {
                 patchScopeData, analysisOutput.results, referenceAnalysis));
 
         return result;
-    }
-
-    private List<JavaFileChange> parseJavaChanges(String rawDiff) {
-        List<JavaFileChange> changes = new ArrayList<>();
-        Pattern fileHeader = Pattern.compile("^diff --git a/(.*) b/(.*)$", Pattern.MULTILINE);
-        String[] sections = rawDiff.split("(?=diff --git )");
-
-        for (String section : sections) {
-            if (section.trim().isEmpty()) continue;
-            Matcher m = fileHeader.matcher(section);
-            if (!m.find()) continue;
-
-            String filePath = m.group(2);
-            if (!filePath.endsWith(".java")) continue;
-            String changeType = detectChangeType(section);
-
-            StringBuilder removed = new StringBuilder();
-            StringBuilder added = new StringBuilder();
-            for (String line : section.split("\n")) {
-                if (line.startsWith("-") && !line.startsWith("---")) {
-                    removed.append(line.substring(1)).append("\n");
-                } else if (line.startsWith("+") && !line.startsWith("+++")) {
-                    added.append(line.substring(1)).append("\n");
-                }
-            }
-
-            Set<String> methodNames = extractMethodNames(section);
-            changes.add(new JavaFileChange(filePath, changeType, section,
-                    removed.toString(), added.toString(), methodNames));
-        }
-        return changes;
-    }
-
-    private String detectChangeType(String section) {
-        if (section.contains("--- /dev/null")) return "added";
-        if (section.contains("+++ /dev/null")) return "deleted";
-        return "modified";
-    }
-
-    private Set<String> extractMethodNames(String diffSection) {
-        Set<String> names = new LinkedHashSet<>();
-        Matcher hunk = HUNK_HEADER.matcher(diffSection);
-        while (hunk.find()) {
-            String context = hunk.group(1);
-            if (context == null) continue;
-            Matcher sig = METHOD_SIG.matcher(context);
-            if (sig.find()) {
-                names.add(sig.group(1));
-            }
-        }
-        return names;
-    }
-
-    private CodeAnalysisResult analyzeChange(JavaFileChange change) {
-        List<CodeAnalysisResult.MethodAnalysis> methods = new ArrayList<>();
-        List<CodeAnalysisResult.CweMatch> cweMatches = new ArrayList<>();
-        Set<String> effectiveMethodNames = new LinkedHashSet<>(change.methodNames);
-        String analysisCode = change.removedCode + "\n" + change.addedCode;
-
-        if (effectiveMethodNames.isEmpty()) {
-            effectiveMethodNames.addAll(extractDeclaredMethods(change));
-        }
-
-        // CWE pattern matching
-        List<CwePatternMatcher.MatchResult> patternHits =
-                CwePatternMatcher.match(change.removedCode);
-        for (CwePatternMatcher.MatchResult hit : patternHits) {
-            cweMatches.add(new CodeAnalysisResult.CweMatch(
-                    hit.cweId, hit.cweName, hit.pattern, hit.matchedCode, hit.explanation));
-        }
-
-        // Per-method analysis
-        for (String methodName : effectiveMethodNames) {
-            List<String> calledMethods = extractCallsFromDiff(analysisCode, methodName);
-            String vulnSnippet = extractMethodSnippet(change.rawSection, methodName, true);
-            String fixSnippet = extractMethodSnippet(change.rawSection, methodName, false);
-
-            methods.add(new CodeAnalysisResult.MethodAnalysis(
-                    methodName, buildSignature(analysisCode, methodName),
-                    vulnSnippet, fixSnippet, calledMethods));
-        }
-
-        // JavaParser enrichment
-        enrichWithJavaParser(methods, change.removedCode);
-        enrichWithJavaParser(methods, change.addedCode);
-
-        // Build call chain
-        List<String> callChain = buildCallChain(effectiveMethodNames,
-                change.removedCode + "\n" + change.addedCode);
-
-        return new CodeAnalysisResult(change.filePath, change.changeType,
-                null, null, methods, cweMatches, callChain);
-    }
-
-    private Set<String> extractDeclaredMethods(JavaFileChange change) {
-        Set<String> names = new LinkedHashSet<>();
-        collectDeclaredMethods(names, change.removedCode);
-        collectDeclaredMethods(names, change.addedCode);
-        return names;
-    }
-
-    private void collectDeclaredMethods(Set<String> names, String code) {
-        if (code == null || code.trim().isEmpty()) return;
-        try {
-            JavaParser parser = new JavaParser();
-            ParseResult<CompilationUnit> result = parser.parse(code);
-            CompilationUnit cu = result.getResult().orElse(null);
-            if (cu == null) {
-                result = parser.parse("class __Temp__ {\n" + code + "\n}");
-                cu = result.getResult().orElse(null);
-            }
-            if (cu != null) {
-                for (MethodDeclaration md : cu.findAll(MethodDeclaration.class)) {
-                    names.add(md.getNameAsString());
-                }
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
-    private List<String> extractCallsFromDiff(String code, String fromMethod) {
-        List<String> calls = new ArrayList<>();
-        Pattern callPattern = Pattern.compile("(?<![a-zA-Z0-9_])([a-z][a-zA-Z0-9_]+)\\s*\\(");
-        Matcher m = callPattern.matcher(code);
-        Set<String> seen = new LinkedHashSet<>();
-        while (m.find()) {
-            String call = m.group(1);
-            if (!call.equals(fromMethod) && !isJavaKeyword(call) && seen.add(call)) {
-                calls.add(call);
-            }
-        }
-        return calls;
-    }
-
-    private String extractMethodSnippet(String diffSection, String methodName, boolean removed) {
-        String prefix = removed ? "-" : "+";
-        StringBuilder sb = new StringBuilder();
-        boolean inRelevantHunk = false;
-
-        for (String line : diffSection.split("\n")) {
-            if (line.startsWith("@@") && line.contains(methodName)) {
-                inRelevantHunk = true;
-                continue;
-            }
-            if (line.startsWith("@@")) {
-                inRelevantHunk = false;
-            }
-            if (inRelevantHunk && line.startsWith(prefix) && !line.startsWith(prefix + prefix + prefix)) {
-                sb.append(line.substring(1)).append("\n");
-            }
-        }
-        return sb.toString().trim();
-    }
-
-    private String buildSignature(String code, String methodName) {
-        Pattern sigPattern = Pattern.compile(
-                "((?:public|protected|private|static|\\s)+(?:[\\w<>\\[\\]]+\\s+)+" +
-                        Pattern.quote(methodName) + "\\s*\\([^)]*\\))", Pattern.DOTALL);
-        Matcher m = sigPattern.matcher(code);
-        if (m.find()) {
-            return m.group(1).trim().replaceAll("\\s+", " ");
-        }
-        return methodName + "(...)";
-    }
-
-    private List<String> buildCallChain(Set<String> methodNames, String code) {
-        List<String> chain = new ArrayList<>(methodNames);
-        for (String caller : methodNames) {
-            for (String callee : methodNames) {
-                if (!caller.equals(callee) && code.contains(callee + "(")) {
-                    String edge = caller + " -> " + callee;
-                    if (!chain.contains(edge)) {
-                        chain.add(edge);
-                    }
-                }
-            }
-        }
-        return chain;
-    }
-
-    private void enrichWithJavaParser(List<CodeAnalysisResult.MethodAnalysis> methods, String code) {
-        try {
-            JavaParser parser = new JavaParser();
-            ParseResult<CompilationUnit> result = parser.parse(
-                    "class __Temp__ {\n" + code + "\n}");
-            if (!result.isSuccessful()) return;
-
-            CompilationUnit cu = result.getResult().orElse(null);
-            if (cu == null) return;
-
-            for (MethodDeclaration md : cu.findAll(MethodDeclaration.class)) {
-                String name = md.getNameAsString();
-                for (int i = 0; i < methods.size(); i++) {
-                    if (methods.get(i).getMethodName().equals(name)) {
-                        List<String> calls = new ArrayList<>();
-                        for (MethodCallExpr call : md.findAll(MethodCallExpr.class)) {
-                            calls.add(call.getNameAsString());
-                        }
-                        CodeAnalysisResult.MethodAnalysis old = methods.get(i);
-                        methods.set(i, new CodeAnalysisResult.MethodAnalysis(
-                                old.getMethodName(), md.getDeclarationAsString(),
-                                old.getVulnerableCode(), old.getFixedCode(), calls));
-                    }
-                }
-            }
-        } catch (Exception e) {
-            log.debug("JavaParser enrichment skipped: {}", e.getMessage());
-        }
-    }
-
-    private static boolean isJavaKeyword(String s) {
-        switch (s) {
-            case "if": case "else": case "for": case "while": case "do":
-            case "try": case "catch": case "finally": case "return": case "new":
-            case "throw": case "switch": case "case": case "break": case "continue":
-            case "import": case "class": case "interface": case "extends": case "implements":
-            case "super": case "this": case "void": case "null": case "true": case "false":
-                return true;
-            default:
-                return false;
-        }
     }
 
     // ========== STAGE 1 DATA EXTRACTION HELPERS ==========

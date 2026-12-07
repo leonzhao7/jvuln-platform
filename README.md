@@ -133,6 +133,14 @@ The analysis Pipeline supports resume and rerun. Completed stages can be loaded 
 
 Stage 1 also searches Gitee issues and can recover `sourceRepo`, `artifactId`, and `affectedTo` from NVD CPE data, reference URLs, and advisory text. Stage 2 can continue from partial Maven coordinates, infer `groupId` from Maven Search when only `artifactId` is known, and re-run deterministic strategies after AI returns enriched repo/version hints. Stage 2 reconciles patch evidence into `vulnerabilityFacts`, so later stages can correct inaccurate or conflicting CVE titles and descriptions.
 
+Every Stage 2 patch strategy must obtain complete before/after Java sources. Commit-based paths download immutable commit and parent snapshots. When no dedicated fix commit exists or its snapshots are unavailable, source acquisition falls back to published versions using advisory versions, OSV and Maven metadata, or upstream release tags. Release comparisons select the closest stable published predecessor in the fixed release's maintenance branch; an older affected-version hint does not widen the diff. For CVE-2016-6814 this is 2.4.7 → 2.4.8. Missing version metadata does not trigger guessed versions, and release comparisons do not populate commit SHA/URL fields. Invalid repository hints such as global GitHub advisory URLs are corrected using the affected component's own Maven POM SCM metadata. If neither source route provides both versions, Stage 2 fails and stops subsequent analysis.
+
+Complete files are parsed with JavaParser; diff line coordinates identify changed methods/constructors and Symbol Solver builds a separate static call graph for each version. Qualified method signatures distinguish overloads. Related callers and callees are passed to Stages 3/4, while full graphs remain archived. Maven source acquisition downloads only the affected component's vulnerable/fixed sources. Analysis uses component sources and JDK types without downloading dependency JARs/POMs or executing project builds. Unresolved calls, missing dependencies and bounded subgraphs are explicit evidence gaps; static declared targets do not prove runtime reachability.
+
+Comment/format-only changes are excluded from relevance review. Each file's complete diff and method identity list stay in one request. Relevance review uses one batch when the total raw UTF-8 diff content is at most 512 KiB; larger inputs are packed at file boundaries, without a file-count limit. A single file whose diff exceeds 512 KiB is sent whole in its own request for LLM relevance review. JSON escaping, metadata and prompts add to the HTTP request size. The relevance prompt includes call counts instead of complete call chains. Files with incomplete reviews are retained. Fact reconciliation inputs above the separate 128 KiB encoded-input budget fall back to rule-based facts.
+
+Sources remain under `patches/source/<snapshot-id>/{before,after}/` across failures, cancellations and retries. They are deleted only after Stage 4 build, startup, PoC execution and independent CVE-specific review succeed, including successful manual reproductions. The source manifest, diff and call graphs remain available. Resuming Stage 3/4 without retained sources rebuilds Stage 2 and later stages; report-only Stage 5 reruns can use archived analysis.
+
 **Product Vulnerability Detection** is still available, but it is a separate scan workflow rather than one of the 5 analysis stages above.
 
 ## API Endpoints
@@ -179,7 +187,10 @@ backend/workspace/CVE-xxxx-xxxxx/
 │   └── 5_report.json
 ├── patches/
 │   ├── fix.diff
-│   └── source/{before,after}/
+│   ├── source-manifest.json
+│   ├── call-graph-before.json
+│   ├── call-graph-after.json
+│   └── source/<snapshot-id>/{before,after}/
 ├── vuln-demo/        # Generated Spring Boot reproduction project
 ├── poc/
 ├── report/

@@ -36,8 +36,13 @@ public final class ValueUtils {
     }
 
     public static void rethrowIfInterrupted(Throwable error, String message) {
-        if (error instanceof InterruptedException) {
-            Thread.currentThread().interrupt();
+        Throwable cause = error;
+        for (int depth = 0; cause != null && depth < 32; depth++) {
+            if (cause instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            cause = cause.getCause();
         }
         if (Thread.currentThread().isInterrupted()) {
             throw new IllegalStateException(message, error);

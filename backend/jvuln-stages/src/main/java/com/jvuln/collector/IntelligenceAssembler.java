@@ -5,6 +5,7 @@ import com.jvuln.store.model.DescriptionAdjudication;
 import com.jvuln.store.model.EvidenceResult;
 import com.jvuln.store.model.SourceData;
 import com.jvuln.store.model.SourceResult;
+import com.jvuln.util.SourceRepositoryUrls;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -42,7 +43,7 @@ public class IntelligenceAssembler {
             draft.affectedFrom = first(draft.affectedFrom, data.getAffectedFrom());
             draft.affectedTo = first(draft.affectedTo, data.getAffectedTo());
             draft.fixedVersion = first(draft.fixedVersion, data.getFixedVersion());
-            draft.sourceRepo = first(draft.sourceRepo, data.getSourceRepo());
+            draft.sourceRepo = first(draft.sourceRepo, SourceRepositoryUrls.repository(data.getSourceRepo()));
             draft.fixCommits.addAll(data.getFixCommits());
             draft.fixedVersions.addAll(data.getFixedVersions());
             draft.articles.addAll(data.getReferences());
@@ -77,16 +78,8 @@ public class IntelligenceAssembler {
 
     private String repositoryFrom(List<CveIntelligence.Article> articles) {
         for (CveIntelligence.Article article : articles) {
-            String url = article.getUrl();
-            int host = url.indexOf("github.com/");
-            if (host < 0) host = url.indexOf("gitee.com/");
-            if (host < 0) continue;
-            String prefix = url.substring(0, host);
-            String tail = url.substring(host);
-            String[] parts = tail.split("/");
-            if (parts.length >= 3) {
-                return prefix + parts[0] + "/" + parts[1] + "/" + stripGit(parts[2]);
-            }
+            String repository = SourceRepositoryUrls.repository(article.getUrl());
+            if (!repository.isEmpty()) return repository;
         }
         return "";
     }

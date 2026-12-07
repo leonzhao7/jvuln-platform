@@ -10,6 +10,11 @@
 ## 代码结构化分析
 {{code_analysis}}
 
+源码快照对应固定的 commit 或发布版本。callGraphs.before 与 callGraphs.after 分别描述修复前后，不能混用。
+调用图的边仅表示静态解析到的声明目标，并不证明运行时可达或漏洞可利用。
+unresolved 调用、partial 状态、truncated 标记和 gaps 必须作为证据限制保留，不能补写为已确认调用。
+根据源码、公告和配置推理 trigger_chain，明确区分有静态证据的步骤与仍需运行时验证的步骤。
+
 请按以下 JSON 格式输出分析结果：
 {
   "trigger_chain": {

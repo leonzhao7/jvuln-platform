@@ -26,6 +26,20 @@ class ManualVulnDemoValidatorTest {
     private final ValidationEngine validation = mock(ValidationEngine.class);
     private final ReviewEngine reviewer = mock(ReviewEngine.class);
 
+    @Test void uploadedArchiveCannotOverwriteRetainedComponentSources() throws Exception {
+        PipelineContext ctx = context(true);
+        Path source = ctx.getWorkspacePath().resolve("patches/source/before/C.java");
+        java.nio.file.Files.write(source, "original source".getBytes(StandardCharsets.UTF_8));
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+            zip.putNextEntry(new ZipEntry("vuln-demo/../patches/source/before/C.java"));
+            zip.write("replacement".getBytes(StandardCharsets.UTF_8)); zip.closeEntry();
+        }
+        assertThrows(java.io.IOException.class, () -> validator().validateUploadedZip(ctx, ctx.getWorkspacePath(), bytes.toByteArray()));
+        assertEquals("original source", new String(java.nio.file.Files.readAllBytes(source), StandardCharsets.UTF_8));
+        verifyNoInteractions(validation, reviewer);
+    }
+
     @Test
     void uploadedNoopCannotBypassVerificationWithExitZero() throws Exception {
         PipelineContext ctx = context(true);

@@ -16,7 +16,14 @@ Rules:
 - `referenceAnalysis` contains Stage 1 code-level clues from non-advisory links.
   Use affected classes/files and exploit clues as supporting evidence, but let
   the actual patch code decide relevance when they conflict.
-- patchScope is the full Stage 2 patch-file set. files is the Stage 2 per-file diff/AST summary.
+- files contains one batch of substantive source changes. totalFiles is the total candidate count.
+  Comment/format-only changes have already been excluded. Return one decision per distinct fileName in this batch.
+- Each entry contains the complete diff and method identity list for one file. A file appears in exactly one
+  batch; its diff and methods are never split across requests. Batches contain at most 512 KiB of raw UTF-8 diff
+  content, except that a single file exceeding this limit is sent whole in a request of its own and reviewed normally.
+  Other changed files may be in other batches; do not claim to have reviewed their code.
+- callCount is metadata only. Complete version-specific call graphs and source bodies are retained locally;
+  this relevance review does not receive the whole component's call graph.
 - layer meanings:
   * root_cause: vulnerable sink / parser / constructor / evaluator / direct exploit path.
   * enforcement_guard: validation, deny/allow-list, guard, inspector, sanitizer, security check.

@@ -140,7 +140,8 @@ public class AiPatchSearchStrategy {
                         enrichment.groupId, enrichment.artifactId, enrichment.fixedVersion);
                 try {
                     Optional<PatchResult> result = mavenStrategy.locateByArtifact(
-                            cveId, enrichment.groupId, enrichment.artifactId, enrichment.fixedVersion);
+                            cveId, enrichment.groupId, enrichment.artifactId, enrichment.affectedTo,
+                            enrichment.fixedVersion);
                     if (result.isPresent()) {
                         log.info("AiPatchSearch: found patch via maven-source-diff with AI version");
                         return Optional.of(new AiPatchOutcome(result.get(), enrichment));

@@ -9,6 +9,10 @@ public class JavaFileChange {
     public final String removedCode;
     public final String addedCode;
     public final Set<String> methodNames;
+    public String beforePath;
+    public String afterPath;
+    public final Set<Integer> beforeLines = new java.util.LinkedHashSet<>();
+    public final Set<Integer> afterLines = new java.util.LinkedHashSet<>();
 
     public JavaFileChange(String filePath, String changeType, String rawSection, String removedCode,
                           String addedCode, Set<String> methodNames) {
@@ -18,6 +22,8 @@ public class JavaFileChange {
         this.removedCode = removedCode;
         this.addedCode = addedCode;
         this.methodNames = methodNames;
+        this.beforePath = filePath;
+        this.afterPath = filePath;
     }
 
     public int removedLineCount() {

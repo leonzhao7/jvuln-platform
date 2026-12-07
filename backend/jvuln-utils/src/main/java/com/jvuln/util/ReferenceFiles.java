@@ -38,10 +38,7 @@ public final class ReferenceFiles {
     private static String write(Path cveRoot, String url, String extension,
                                 String content) throws IOException {
         Path root = cveRoot.toRealPath();
-        Files.createDirectories(root.resolve("references"));
-        Path references = SafePathResolver.resolveExistingUnder(root, "references");
-        Files.createDirectories(references.resolve("poc-exp"));
-        Path directory = SafePathResolver.resolveExistingUnder(root, "references/poc-exp");
+        Path directory = SafePathResolver.createDirectoriesUnder(root, "references/poc-exp");
         Path target = directory.resolve(ContentHash.sha256(url).substring(0, 16) + extension);
         AtomicFiles.write(target, content.getBytes(StandardCharsets.UTF_8));
         return "references/poc-exp/" + target.getFileName();

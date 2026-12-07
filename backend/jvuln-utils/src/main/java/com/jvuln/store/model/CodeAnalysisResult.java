@@ -38,14 +38,23 @@ public class CodeAnalysisResult {
         private final String vulnerableCode;
         private final String fixedCode;
         private final List<String> calledMethods;
+        private final String methodId;
+        private final String className;
 
         public MethodAnalysis(String methodName, String signature,
                                String vulnerableCode, String fixedCode, List<String> calledMethods) {
+            this(methodName, signature, vulnerableCode, fixedCode, calledMethods, null, null);
+        }
+
+        public MethodAnalysis(String methodName, String signature, String vulnerableCode, String fixedCode,
+                              List<String> calledMethods, String methodId, String className) {
             this.methodName = methodName;
             this.signature = signature;
             this.vulnerableCode = vulnerableCode;
             this.fixedCode = fixedCode;
             this.calledMethods = calledMethods;
+            this.methodId = methodId;
+            this.className = className;
         }
 
         public String getMethodName() { return methodName; }
@@ -53,6 +62,8 @@ public class CodeAnalysisResult {
         public String getVulnerableCode() { return vulnerableCode; }
         public String getFixedCode() { return fixedCode; }
         public List<String> getCalledMethods() { return calledMethods; }
+        public String getMethodId() { return methodId; }
+        public String getClassName() { return className; }
     }
 
     public static class CweMatch {

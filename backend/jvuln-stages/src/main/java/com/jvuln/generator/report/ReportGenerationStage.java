@@ -62,6 +62,7 @@ public class ReportGenerationStage implements Stage {
             Object stage2 = safeRead(workspace, cveId, 2);
             Object stage3 = safeRead(workspace, cveId, 3);
             Object stage4 = safeRead(workspace, cveId, 4);
+            stage1 = com.jvuln.util.SourceSnapshots.alignIntelligence(stage1, stage2);
 
             Map<String, String> vars = new HashMap<String, String>();
             vars.put("cve_id", cveId);

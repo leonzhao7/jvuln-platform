@@ -10,11 +10,16 @@ import com.jvuln.llm.LlmRequest;
 import com.jvuln.llm.LlmResponse;
 import com.jvuln.llm.PromptRegistry;
 import com.jvuln.store.model.CodeAnalysisResult;
+import com.jvuln.patcher.strategy.LocateStrategy.PatchResult;
+import com.jvuln.util.JsonPromptBatches;
+import com.jvuln.util.Utf8Text;
+import com.jvuln.util.ValueUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -26,7 +31,7 @@ import java.util.Set;
 public class AnalysisRelevanceFilter {
 
     private static final Logger log = LoggerFactory.getLogger(AnalysisRelevanceFilter.class);
-
+    private static final int MAX_BATCH_DIFF_BYTES = 512 * 1024;
 
     private final LlmClient llmClient;
     private final ObjectMapper mapper;
@@ -53,26 +58,58 @@ public class AnalysisRelevanceFilter {
                                               Object stage2Data, List<CodeAnalysisResult> results,
                                               List<JavaFileChange> fileChanges,
                                               String referenceAnalysis) {
-        if (results == null || results.size() <= 1) {
+        if (results == null || results.isEmpty()) {
             return new FilterResult(results, java.util.Collections.emptyList());
         }
         try {
-            String userPrompt = mapper.writerWithDefaultPrettyPrinter().writeValueAsString(
-                    buildPrompt(cveId, cveDescription, affectedComponent, stage2Data, results, fileChanges,
-                            referenceAnalysis));
-            LlmResponse response = llmClient.chat(LlmRequest.reasoning(LlmPromptStage.PATCH_ANALYSIS,
-                    promptRegistry.getPrompt("current/patch-analysis-relevance-filter"), userPrompt));
-            if (response == null || response.getContent() == null || response.getContent().trim().isEmpty()) {
-                return new FilterResult(results, java.util.Collections.emptyList());
-            }
-            Map<String, Decision> decisions = extractDecisions(response.getContent());
+            ObjectNode context = buildContext(cveId, cveDescription, affectedComponent, stage2Data, referenceAnalysis);
+            context.put("totalFiles", results.size());
+            List<String> prompts = JsonPromptBatches.partitionByTextBytes(context, "files",
+                    buildFiles(results, fileChanges), "diff", MAX_BATCH_DIFF_BYTES);
+            Map<String, Decision> decisions = reviewBatches(prompts, results);
             List<FileDecision> fileDecisions = buildFileDecisions(results, decisions);
             List<CodeAnalysisResult> filtered = applyDecisions(results, decisions);
             return new FilterResult(filtered, fileDecisions);
         } catch (Exception e) {
+            ValueUtils.rethrowIfInterrupted(e, "Patch relevance review cancelled");
             log.warn("Analysis relevance filter failed, keeping traditional results: {}", e.getMessage());
             return new FilterResult(results, java.util.Collections.emptyList());
         }
+    }
+
+    private Map<String, Decision> reviewBatches(List<String> prompts, List<CodeAnalysisResult> results) throws Exception {
+        Map<String, Decision> decisions = new LinkedHashMap<>();
+        Set<String> incomplete = new LinkedHashSet<>();
+        Map<String, Integer> shortNames = new LinkedHashMap<>();
+        for (CodeAnalysisResult result : results) shortNames.merge(shortName(result.getFileName()), 1, Integer::sum);
+        String taskPrompt = promptRegistry.getPrompt("current/patch-analysis-relevance-filter");
+        for (int i = 0; i < prompts.size(); i++) {
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedException("Patch relevance review cancelled");
+            String prompt = prompts.get(i);
+            JsonNode files = mapper.readTree(prompt).path("files");
+            int diffBytes = 0;
+            for (JsonNode file : files) diffBytes += Utf8Text.bytes(file.path("diff").asText());
+            log.info("Patch relevance batch {}/{}: {} complete files, {} diff bytes, {} encoded prompt bytes",
+                    i + 1, prompts.size(), files.size(), diffBytes, JsonPromptBatches.encodedBytes(prompt));
+            try {
+                LlmResponse response = llmClient.chat(LlmRequest.reasoning(LlmPromptStage.PATCH_ANALYSIS, taskPrompt, prompt));
+                Map<String, Decision> reviewed = response == null || response.getContent() == null
+                        || response.getContent().trim().isEmpty() ? Collections.emptyMap() : extractDecisions(response.getContent());
+                for (JsonNode file : files) {
+                    String path = file.path("fileName").asText();
+                    Decision decision = reviewed.get(path);
+                    if (decision == null && shortNames.getOrDefault(shortName(path), 0) == 1) decision = reviewed.get(shortName(path));
+                    if (decision == null) incomplete.add(path);
+                    else decisions.put(path, decision);
+                }
+            } catch (Exception error) {
+                ValueUtils.rethrowIfInterrupted(error, "Patch relevance review cancelled");
+                for (JsonNode file : files) incomplete.add(file.path("fileName").asText());
+                log.warn("Patch relevance batch {} failed; keeping its files: {}", i + 1, error.getMessage());
+            }
+        }
+        for (String path : incomplete) decisions.remove(path);
+        return decisions;
     }
 
     public List<CodeAnalysisResult> filter(String cveId, String cveDescription, String affectedComponent,
@@ -131,56 +168,57 @@ public class AnalysisRelevanceFilter {
         public String getLayer() { return layer; }
     }
 
-    private ObjectNode buildPrompt(String cveId, String cveDescription, String affectedComponent,
-                                   Object stage2Data, List<CodeAnalysisResult> results,
-                                   List<JavaFileChange> fileChanges, String referenceAnalysis) {
-        JsonNode stage2 = mapper.valueToTree(stage2Data);
+    private ObjectNode buildContext(String cveId, String cveDescription, String affectedComponent,
+                                   Object stage2Data, String referenceAnalysis) {
         ObjectNode root = mapper.createObjectNode();
         root.put("cveId", cveId);
         if (cveDescription != null && !cveDescription.trim().isEmpty()) {
-            root.put("description", cveDescription);
+            root.put("description", Utf8Text.cap(cveDescription, 4096));
         }
         if (affectedComponent != null && !affectedComponent.trim().isEmpty()) {
-            root.put("affectedComponent", affectedComponent);
+            root.put("affectedComponent", Utf8Text.cap(affectedComponent, 1024));
         }
-        root.put("patchStrategy", stage2.path("strategy").asText(""));
-        root.set("patchScope", extractPatchScope(stage2));
+        // PatchResult contains archive byte arrays; only its small strategy metadata belongs in a prompt.
+        if (stage2Data instanceof PatchResult) root.put("patchStrategy", ((PatchResult) stage2Data).getStrategyName());
+        else {
+            JsonNode stage2 = mapper.valueToTree(stage2Data);
+            root.put("patchStrategy", Utf8Text.cap(stage2 == null ? "" : stage2.path("strategy").asText(""), 256));
+        }
+        String references = referenceAnalysis == null ? "{}" : referenceAnalysis;
+        if (Utf8Text.bytes(references) > 8192) {
+            root.put("referenceAnalysis", Utf8Text.cap(references, 8192));
+            root.put("referenceAnalysisTruncated", true);
+            return root;
+        }
         try {
-            root.set("referenceAnalysis", mapper.readTree(
-                    referenceAnalysis == null ? "{}" : referenceAnalysis));
+            root.set("referenceAnalysis", mapper.readTree(references));
         } catch (Exception e) {
-            root.put("referenceAnalysis", referenceAnalysis == null ? "{}" : referenceAnalysis);
+            root.put("referenceAnalysis", references);
         }
+        return root;
+    }
 
-        // Build a lookup from fileName -> rawSection for full diff content
+    private List<ObjectNode> buildFiles(List<CodeAnalysisResult> results, List<JavaFileChange> fileChanges) {
         Map<String, String> diffByFile = new LinkedHashMap<>();
         if (fileChanges != null) {
             for (JavaFileChange change : fileChanges) {
                 if (change.filePath != null && change.rawSection != null) {
                     diffByFile.put(change.filePath, change.rawSection);
-                    String shortName = change.filePath.contains("/")
-                            ? change.filePath.substring(change.filePath.lastIndexOf('/') + 1)
-                            : change.filePath;
-                    diffByFile.putIfAbsent(shortName, change.rawSection);
                 }
             }
         }
-
-        ArrayNode files = mapper.createArrayNode();
+        List<ObjectNode> files = new ArrayList<>();
         for (CodeAnalysisResult result : results) {
             ObjectNode file = mapper.createObjectNode();
             file.put("fileName", result.getFileName());
             file.put("changeType", defaultText(result.getChangeType(), "modified"));
-            ArrayNode methodNames = mapper.createArrayNode();
-            if (result.getMethods() != null) {
-                for (CodeAnalysisResult.MethodAnalysis method : result.getMethods()) {
-                    methodNames.add(method.getMethodName());
-                }
-            }
-            file.set("methodNames", methodNames);
+            List<CodeAnalysisResult.MethodAnalysis> methods = result.getMethods() == null ? Collections.emptyList() : result.getMethods();
+            file.put("methodCount", methods.size());
+            file.put("callCount", result.getCallChain() == null ? 0 : result.getCallChain().size());
             ArrayNode cweMatches = mapper.createArrayNode();
             if (result.getCweMatches() != null) {
                 for (CodeAnalysisResult.CweMatch match : result.getCweMatches()) {
+                    if (cweMatches.size() >= 24) break;
                     ObjectNode cwe = mapper.createObjectNode();
                     cwe.put("cweId", match.getCweId());
                     cwe.put("pattern", abbreviate(match.getMatchedPattern(), 80));
@@ -189,43 +227,18 @@ public class AnalysisRelevanceFilter {
                 }
             }
             file.set("cweMatches", cweMatches);
-            file.set("callChain", mapper.valueToTree(result.getCallChain()));
-
-            // Include full diff for this file
-            String diff = diffByFile.get(result.getFileName());
-            if (diff == null) {
-                diff = diffByFile.get(shortName(result.getFileName()));
+            file.put("diff", ValueUtils.text(diffByFile.get(result.getFileName())));
+            ArrayNode identities = file.putArray("methods");
+            for (CodeAnalysisResult.MethodAnalysis method : methods) {
+                ObjectNode identity = identities.addObject();
+                identity.put("methodId", method.getMethodId());
+                identity.put("methodName", method.getMethodName());
+                identity.put("className", method.getClassName());
+                identity.put("signature", Utf8Text.cap(method.getSignature(), 512));
             }
-            if (diff != null) {
-                file.put("diff", diff);
-            }
-
             files.add(file);
         }
-        root.set("files", files);
-        return root;
-    }
-
-    private ArrayNode extractPatchScope(JsonNode stage2) {
-        ArrayNode scope = mapper.createArrayNode();
-        JsonNode files = stage2.path("files");
-        if (!files.isArray() || files.size() == 0) {
-            files = stage2.path("diffs");
-        }
-        if (!files.isArray()) {
-            return scope;
-        }
-        for (JsonNode node : files) {
-            String fileName = node.path("filePath").asText("").trim();
-            if (fileName.isEmpty()) {
-                continue;
-            }
-            ObjectNode file = mapper.createObjectNode();
-            file.put("fileName", fileName);
-            file.put("changeType", node.path("changeType").asText("modified"));
-            scope.add(file);
-        }
-        return scope;
+        return files;
     }
 
     private List<CodeAnalysisResult> applyDecisions(List<CodeAnalysisResult> results, Map<String, Decision> decisions) {
@@ -317,7 +330,7 @@ public class AnalysisRelevanceFilter {
         }
         List<CodeAnalysisResult.MethodAnalysis> out = new ArrayList<>();
         for (CodeAnalysisResult.MethodAnalysis method : methods) {
-            if (keepMethods.contains(method.getMethodName())) {
+            if (keepMethods.contains(method.getMethodName()) || keepMethods.contains(method.getMethodId())) {
                 out.add(method);
             }
         }

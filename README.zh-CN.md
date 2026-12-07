@@ -137,6 +137,14 @@ UI 支持中英文切换：
 
 Stage 1 现在还会搜索 Gitee issue，并能从 NVD CPE、参考链接 URL 和公告描述中补全 `sourceRepo`、`artifactId`、`affectedTo`。Stage 2 支持从不完整的 Maven 坐标继续推进，在仅有 `artifactId` 时通过 Maven Search 反查 `groupId`，并在 AI 返回补充线索后重试确定性策略。Stage 2 还会写出 `patchEvidence`；Stage 3 会把这些证据升级为 `vulnerabilityFacts`，用于修正 CVE 标题、描述或 CWE 不准确的问题。
 
+Stage 2 的所有补丁定位分支都必须取得修复前、修复后的完整 Java 源码。有 commit 时下载固定 SHA 的提交及父提交快照；没有专门的修复 commit 或快照不可用时，按公告版本、OSV 情报和 Maven 元数据获取两份发布版本源码，也可回退到上游 release tag。发布版本对比选择修复版所在维护分支内最近的已发布稳定版本，不用较早的受影响版本线索扩大差异范围；CVE-2016-6814 对比的是 2.4.7 → 2.4.8。版本元数据缺失时不猜测版本，发布版本对比也不填充 commit SHA/URL。GitHub 全局公告地址等无效仓库线索会通过受影响组件自身 POM 的 SCM 元数据纠正。任何来源都无法提供两份源码时，Stage 2 失败，停止后续分析。
+
+分析器解析完整文件，通过 Diff 行号定位改动的方法和构造器，再用 JavaParser Symbol Solver 生成两个版本各自的静态调用图。方法以类全名和参数类型区分，向上追踪调用者、向下追踪被调用者。Stage 3/4 接收相关子图；完整调用图单独存档。Maven 源码获取只下载受影响组件的漏洞版、修复版源码。分析范围为组件源码及 JDK 类型，不下载依赖 JAR/POM，也不执行被分析项目的构建。未解析的调用、缺失依赖和子图截取都会明确标记，静态调用图不代表运行时可达性。
+
+相关性筛选排除仅注释、格式变化的文件。每个文件的完整 Diff 和方法标识列表始终放在同一请求内。Diff 原文的 UTF-8 总大小不超过 512 KiB 时一次发送，超过才按文件边界分批，不按文件数量拆分。单个文件的 Diff 超过 512 KiB 时独占一个请求，完整发送给 LLM 筛选。HTTP 请求还包含 JSON 转义、元数据和提示词，因此请求体会大于 Diff 原文。筛选提示词只包含调用数量，不携带完整调用链。审查未完成的文件会保留；漏洞事实核对仍使用独立的 128 KiB 转义后输入预算，超过时使用规则结果。
+
+两份源码保存在 `patches/source/<snapshot-id>/{before,after}/`，失败、中止和重试期间保留已有快照。只有 Stage 4 的编译、启动、PoC 执行和独立 CVE 审查全部通过后才删除源码；人工上传复现成功也执行同样清理。`patches/source-manifest.json`、Diff 和调用图继续保留。恢复 Stage 3/4 时若源码已缺失，会重新执行 Stage 2 及后续阶段；只重跑 Stage 5 报告可以使用已有分析结果。
+
 **产品漏洞检测** 仍然保留，但作为独立扫描流程存在，不计入上述 5 个分析阶段。
 
 ## API 端点
@@ -183,7 +191,10 @@ backend/workspace/CVE-xxxx-xxxxx/
 │   └── 5_report.json
 ├── patches/
 │   ├── fix.diff
-│   └── source/{before,after}/
+│   ├── source-manifest.json
+│   ├── call-graph-before.json
+│   ├── call-graph-after.json
+│   └── source/<snapshot-id>/{before,after}/
 ├── vuln-demo/        # 生成的 Spring Boot 漏洞复现项目
 ├── poc/
 ├── report/

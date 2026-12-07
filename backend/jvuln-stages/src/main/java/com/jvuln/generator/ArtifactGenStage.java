@@ -344,6 +344,8 @@ public class ArtifactGenStage implements Stage {
 
     private Stage4Inputs prepareStageInputs(PipelineContext ctx) throws Exception {
         Object rawIntelligence = ctx.getCompletedStages().get(1).getData();
+        rawIntelligence = com.jvuln.util.SourceSnapshots.alignIntelligence(rawIntelligence,
+                ctx.getCompletedStages().get(2).getData());
         String intelligence = dataExtractor.trimIntelligence(rawIntelligence);
         String referenceAnalysis = dataExtractor.extractReferenceAnalysis(rawIntelligence);
         String pocExpFindings = dataExtractor.extractPocExpFindings(rawIntelligence);
@@ -364,7 +366,7 @@ public class ArtifactGenStage implements Stage {
         ctx.reportProgress("Using Java profile: " + javaProfile.getName());
         VerificationPlan plan = buildVerificationPlan(ctx, intelligence, referenceAnalysis,
                 pocExpFindings, vulnerabilityFacts, triggerChain, rootCause, patchDiff, artifact);
-        TraceTarget traceTarget = dataExtractor.extractTraceTarget(rawIntelligence, analysisData);
+        TraceTarget traceTarget = dataExtractor.extractTraceTarget(rawIntelligence, stage2.getData());
         if (traceTarget != null && traceTarget.isValid()) {
             log.info("Trace target: {}:{}:{} ({} packages, {} methods of interest)",
                     traceTarget.groupId, traceTarget.artifactId, traceTarget.version,
@@ -448,6 +450,9 @@ public class ArtifactGenStage implements Stage {
         vars.put("patch_diff", inputs.patchDiff);
         vars.put("artifact", inputs.artifact);
         vars.put("verification_plan", llmHelper.renderJson(inputs.verificationPlan.toMap()));
+        JsonNode patch = mapper.valueToTree(ctx.getCompletedStages().get(2).getData());
+        vars.put("source_snapshots", patch.path("sourceSnapshots").toString());
+        vars.put("call_graphs", patch.path("callGraphs").toString());
         vars.put("java_version", inputs.javaProfile.getJavaVersion());
         vars.put("spring_boot_version", inputs.javaProfile.getSpringBootVersion());
         vars.put("syntax_constraints", inputs.javaProfile.getSyntaxConstraints() != null
@@ -534,6 +539,11 @@ public class ArtifactGenStage implements Stage {
                 failureReason == null ? "completed" : "failed",
                 failureReason == null ? "" : failureReason);
         ctx.getWorkspaceManager().writeStageData(ctx.getCveId(), 4, output);
+        if (failureReason == null && !ctx.isCancelled()) {
+            if (ctx.getWorkspaceManager().releasePatchSourcesAfterVerifiedReproduction(ctx.getCveId(), output)) {
+                ctx.reportProgress("Verified reproduction succeeded; before/after source snapshots deleted");
+            }
+        }
         ctx.reportProgress("Agent completed in " + agentCtx.turns + " turns");
         return failureReason == null ? StageResult.success(4, name(), output)
                 : StageResult.failure(4, name(), failureReason);
